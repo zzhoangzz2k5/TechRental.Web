@@ -8,8 +8,8 @@ public sealed class RegisterViewModel
     [Display(Name = "Họ và tên")]
     public string FullName { get; set; } = string.Empty;
 
-    [Required, EmailAddress]
-    [Display(Name = "Email")]
+    [Required, EmailAddress, RegularExpression(@"^[^@\s]+@gmail\.com$", ErrorMessage = "Vui lòng nhập địa chỉ Gmail kết thúc bằng @gmail.com.")]
+    [Display(Name = "Gmail")]
     public string Email { get; set; } = string.Empty;
 
     [Required, Phone]

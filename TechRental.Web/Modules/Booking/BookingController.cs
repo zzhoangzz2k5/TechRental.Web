@@ -78,7 +78,8 @@ public sealed class BookingController : Controller
         if (startDate.HasValue && endDate.HasValue) _cartService.RememberDateRange(startDate.Value, endDate.Value);
         startDate ??= savedRange?.StartDate;
         endDate ??= savedRange?.EndDate;
-        var model = new CheckoutViewModel { Cart = cart, StartDate = startDate, EndDate = endDate, CouponCode = couponCode };
+        var user = await _userManager.GetUserAsync(User);
+        var model = new CheckoutViewModel { Cart = cart, StartDate = startDate, EndDate = endDate, CouponCode = couponCode, NotificationEmail = user?.Email ?? string.Empty };
         if (startDate.HasValue && endDate.HasValue)
         {
             try { model.Quote = await _orderService.GetQuoteAsync(model, cancellationToken); }
@@ -128,6 +129,11 @@ public sealed class BookingController : Controller
 
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
+        if (!string.Equals(model.NotificationEmail.Trim(), user.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            ModelState.AddModelError(nameof(model.NotificationEmail), "Gmail nhận thông báo phải trùng với Gmail đã đăng ký trong tài khoản.");
+            return View(model);
+        }
         try
         {
             var order = await _orderService.CreateAsync(user.Id, model, cancellationToken);

@@ -5,6 +5,10 @@ namespace TechRental.Web.Modules.Booking;
 
 public sealed class CheckoutViewModel
 {
+    [Required, EmailAddress, RegularExpression(@"^[^@\s]+@gmail\.com$", ErrorMessage = "Vui lòng nhập địa chỉ Gmail kết thúc bằng @gmail.com.")]
+    [Display(Name = "Gmail nhận thông báo đơn thuê")]
+    public string NotificationEmail { get; set; } = string.Empty;
+
     [Required, DataType(DataType.Date)]
     [Display(Name = "Ngày nhận")]
     public DateTime? StartDate { get; set; }

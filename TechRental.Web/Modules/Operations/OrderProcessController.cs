@@ -1,6 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.Razor;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Entities;
@@ -19,8 +24,13 @@ public sealed class OrderProcessController : Controller
     private readonly HandoverPrintService _handoverPrintService;
     private readonly ApplicationDbContext _db;
     private readonly CashPaymentService _cashPaymentService;
+    private readonly EmailNotifyService _emailNotifyService;
+    private readonly IRazorViewEngine _viewEngine;
+    private readonly ITempDataProvider _tempDataProvider;
+    private readonly IModelMetadataProvider _metadataProvider;
+    private readonly ILogger<OrderProcessController> _logger;
 
-    public OrderProcessController(OrderProcessService orderService, RefundService refundService, ExtendRentalService extendRentalService, HandoverPrintService handoverPrintService, ApplicationDbContext db, CashPaymentService cashPaymentService)
+    public OrderProcessController(OrderProcessService orderService, RefundService refundService, ExtendRentalService extendRentalService, HandoverPrintService handoverPrintService, ApplicationDbContext db, CashPaymentService cashPaymentService, EmailNotifyService emailNotifyService, IRazorViewEngine viewEngine, ITempDataProvider tempDataProvider, IModelMetadataProvider metadataProvider, ILogger<OrderProcessController> logger)
     {
         _orderService = orderService;
         _refundService = refundService;
@@ -28,6 +38,11 @@ public sealed class OrderProcessController : Controller
         _handoverPrintService = handoverPrintService;
         _db = db;
         _cashPaymentService = cashPaymentService;
+        _emailNotifyService = emailNotifyService;
+        _viewEngine = viewEngine;
+        _tempDataProvider = tempDataProvider;
+        _metadataProvider = metadataProvider;
+        _logger = logger;
     }
 
     [HttpGet("")]
@@ -49,9 +64,46 @@ public sealed class OrderProcessController : Controller
     [HttpPost("{id:int}/xac-nhan"), ValidateAntiForgeryToken]
     public async Task<IActionResult> Confirm(int id, CancellationToken cancellationToken)
     {
-        try { await _orderService.ConfirmAsync(id, cancellationToken); TempData["Success"] = "Đơn đã được xác nhận."; }
+        try
+        {
+            await _orderService.ConfirmAsync(id, cancellationToken);
+            var order = await _orderService.GetOrderAsync(id, cancellationToken);
+            if (order is not null)
+            {
+                var contract = await _handoverPrintService.GetDocumentAsync(id, cancellationToken);
+                var sent = false;
+                if (contract is not null)
+                {
+                    try
+                    {
+                        var contractHtml = await RenderContractHtmlAsync(contract);
+                        var contractPdf = await RentalContractPdfGenerator.GenerateAsync(contractHtml, cancellationToken);
+                        sent = await _emailNotifyService.SendOrderApprovedAsync(order.User, order, contractPdf, cancellationToken);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        _logger.LogError(exception, "Order {OrderCode} was confirmed, but the A4 contract email could not be generated or sent.", order.OrderCode);
+                    }
+                }
+                TempData["Success"] = sent ? "Đơn đã được xác nhận và Gmail khách đã nhận hợp đồng PDF A4." : "Đơn đã được xác nhận nhưng chưa gửi được email. Kiểm tra cấu hình SMTP và nhật ký ứng dụng.";
+            }
+            else TempData["Success"] = "Đơn đã được xác nhận.";
+        }
         catch (InvalidOperationException exception) { TempData["Error"] = exception.Message; }
         return RedirectToAction(nameof(Details), new { id });
+    }
+
+    private async Task<string> RenderContractHtmlAsync(HandoverDocumentViewModel model)
+    {
+        var viewPath = "/Views/OrderProcess/Contract.cshtml";
+        var viewResult = _viewEngine.GetView(executingFilePath: null, viewPath, isMainPage: false);
+        if (!viewResult.Success) throw new InvalidOperationException($"Không tìm thấy mẫu hợp đồng {viewPath}.");
+        await using var writer = new StringWriter();
+        var viewData = new ViewDataDictionary<HandoverDocumentViewModel>(_metadataProvider, new ModelStateDictionary()) { Model = model };
+        var tempData = new TempDataDictionary(HttpContext, _tempDataProvider);
+        var viewContext = new ViewContext(ControllerContext, viewResult.View, viewData, tempData, writer, new HtmlHelperOptions());
+        await viewResult.View.RenderAsync(viewContext);
+        return writer.ToString();
     }
 
     [HttpPost("{id:int}/huy"), ValidateAntiForgeryToken]
@@ -88,9 +140,11 @@ public sealed class OrderProcessController : Controller
             }
             order.Status = OrderStatus.Cancelled;
             await _db.SaveChangesAsync(cancellationToken);
+            var customer = await _db.Users.SingleOrDefaultAsync(user => user.Id == order.UserId, cancellationToken);
+            var rejectionNotified = customer is not null && await _emailNotifyService.SendOrderRejectedAsync(customer, order, cancellationToken);
             TempData["Success"] = refundableAmount > 0
-                ? "Đã hủy đơn chưa bàn giao, mở lại lịch và tạo giao dịch hoàn tiền chờ cửa hàng xử lý."
-                : "Đã hủy đơn chưa bàn giao; thiết bị được mở lại lịch.";
+                ? $"Đã từ chối đơn, mở lại lịch và tạo giao dịch hoàn tiền chờ xử lý. {(rejectionNotified ? "Đã gửi email cho khách." : "Chưa gửi được email; kiểm tra cấu hình SMTP.")}"
+                : $"Đã từ chối đơn; thiết bị được mở lại lịch. {(rejectionNotified ? "Đã gửi email cho khách." : "Chưa gửi được email; kiểm tra cấu hình SMTP.")}";
         }
         return RedirectToAction(nameof(Details), new { id });
     }

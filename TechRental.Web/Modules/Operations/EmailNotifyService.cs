@@ -25,6 +25,18 @@ public sealed class EmailNotifyService
         return SendAsync(user.Email, subject, html, cancellationToken);
     }
 
+    public Task<bool> SendOrderApprovedAsync(ApplicationUser user, RentalOrder order, byte[] contractPdf, CancellationToken cancellationToken = default)
+    {
+        var html = $"<h2>Đơn thuê đã được xác nhận</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> đã được cửa hàng xác nhận thanh toán và duyệt thuê.</p><p>Thời gian thuê: {order.StartDate:dd/MM/yyyy} – {order.EndDate:dd/MM/yyyy}.</p><p>Hợp đồng thuê khổ A4 được đính kèm email này. Vui lòng lưu lại để đối chiếu khi nhận và trả thiết bị.</p>";
+        return SendAsync(user.Email, $"Đơn thuê {order.OrderCode} đã được xác nhận", html, cancellationToken, contractPdf, $"Hop-dong-{order.OrderCode}.pdf");
+    }
+
+    public Task<bool> SendOrderRejectedAsync(ApplicationUser user, RentalOrder order, CancellationToken cancellationToken = default)
+    {
+        var html = $"<h2>Đơn thuê chưa được chấp nhận</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Rất tiếc, đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> cho thời gian {order.StartDate:dd/MM/yyyy} – {order.EndDate:dd/MM/yyyy} đã bị từ chối bởi cửa hàng.</p><p>Vui lòng đăng nhập TechRental để xem trạng thái và thông tin hoàn tiền (nếu đơn đã thanh toán), hoặc liên hệ cửa hàng để được hỗ trợ.</p>";
+        return SendAsync(user.Email, $"Thông báo kết quả đơn thuê {order.OrderCode}", html, cancellationToken);
+    }
+
     public Task<bool> SendReturnReminderAsync(ApplicationUser user, RentalOrder order, CancellationToken cancellationToken = default)
     {
         var subject = $"Nhắc lịch trả thiết bị đơn {order.OrderCode}";
@@ -38,7 +50,7 @@ public sealed class EmailNotifyService
         return SendAsync(user.Email, "Đặt lại mật khẩu TechRental", html, cancellationToken);
     }
 
-    private async Task<bool> SendAsync(string? recipient, string subject, string html, CancellationToken cancellationToken)
+    private async Task<bool> SendAsync(string? recipient, string subject, string html, CancellationToken cancellationToken, byte[]? attachment = null, string? attachmentName = null)
     {
         if (string.IsNullOrWhiteSpace(recipient) || string.IsNullOrWhiteSpace(_options.Host) || string.IsNullOrWhiteSpace(_options.FromEmail))
         {
@@ -50,7 +62,10 @@ public sealed class EmailNotifyService
         message.From.Add(new MailboxAddress(_options.FromName, _options.FromEmail));
         message.To.Add(MailboxAddress.Parse(recipient));
         message.Subject = subject;
-        message.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
+        var body = new BodyBuilder { HtmlBody = html };
+        if (attachment is { Length: > 0 } && !string.IsNullOrWhiteSpace(attachmentName))
+            body.Attachments.Add(attachmentName, attachment, ContentType.Parse("application/pdf"));
+        message.Body = body.ToMessageBody();
 
         try
         {

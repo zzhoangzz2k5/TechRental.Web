@@ -15,15 +15,12 @@ public sealed class OrderService
     private readonly AvailabilityService _availabilityService;
     private readonly PricingService _pricingService;
     private readonly CartService _cartService;
-    private readonly EmailNotifyService _emailNotifyService;
-
-    public OrderService(ApplicationDbContext db, AvailabilityService availabilityService, PricingService pricingService, CartService cartService, EmailNotifyService emailNotifyService)
+    public OrderService(ApplicationDbContext db, AvailabilityService availabilityService, PricingService pricingService, CartService cartService)
     {
         _db = db;
         _availabilityService = availabilityService;
         _pricingService = pricingService;
         _cartService = cartService;
-        _emailNotifyService = emailNotifyService;
     }
 
     public async Task<PricingQuote> GetQuoteAsync(CheckoutViewModel model, CancellationToken cancellationToken = default)
@@ -156,7 +153,6 @@ public sealed class OrderService
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         _cartService.Clear();
-        await _emailNotifyService.SendOrderConfirmationAsync(user, order, cancellationToken);
         return order;
     }
 
