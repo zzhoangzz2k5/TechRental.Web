@@ -62,6 +62,11 @@ public sealed class StaffAdminController : Controller
             return RedirectToAction(nameof(Index));
         }
 
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            TempData["Error"] = "Không tìm thấy tài khoản.";
+            return RedirectToAction(nameof(Index));
+        }
         var user = await _users.FindByIdAsync(userId);
         if (user is null || !await _roles.RoleExistsAsync(roleName))
         {
@@ -79,9 +84,11 @@ public sealed class StaffAdminController : Controller
         if (currentRoles.Contains("Admin", StringComparer.Ordinal) && roleName != "Admin")
         {
             var admins = await _users.GetUsersInRoleAsync("Admin");
-            if (admins.Count <= 1)
+            var otherActiveAdmins = admins.Count(admin => admin.Id != user.Id
+                && (admin.LockoutEnd is null || admin.LockoutEnd <= DateTimeOffset.UtcNow));
+            if (otherActiveAdmins == 0)
             {
-                TempData["Error"] = "Không thể hạ quyền Admin cuối cùng. Hãy cấp quyền Admin cho tài khoản khác trước.";
+                TempData["Error"] = "Không thể hạ quyền Admin cuối cùng còn hoạt động. Hãy cấp quyền Admin cho tài khoản khác trước.";
                 return RedirectToAction(nameof(Index));
             }
         }
@@ -107,6 +114,7 @@ public sealed class StaffAdminController : Controller
             return RedirectToAction(nameof(Index));
         }
 
+        await _users.UpdateSecurityStampAsync(user);
         TempData["Success"] = $"Đã gán quyền {roleName} cho {user.Email}.";
         return RedirectToAction(nameof(Index));
     }
@@ -151,7 +159,11 @@ public sealed class StaffAdminController : Controller
         var result = locked
             ? await _users.SetLockoutEndDateAsync(user, null)
             : await _users.SetLockoutEndDateAsync(user, DateTimeOffset.MaxValue);
-        if (result.Succeeded && locked) await _users.ResetAccessFailedCountAsync(user);
+        if (result.Succeeded)
+        {
+            if (locked) await _users.ResetAccessFailedCountAsync(user);
+            await _users.UpdateSecurityStampAsync(user);
+        }
         TempData[result.Succeeded ? "Success" : "Error"] = result.Succeeded
             ? (locked ? $"Đã mở khóa tài khoản {user.Email}." : $"Đã khóa tài khoản {user.Email}.")
             : string.Join("; ", result.Errors.Select(error => error.Description));

@@ -7,8 +7,12 @@ public static class RentalContractPdfGenerator
 {
     public static async Task<byte[]> GenerateAsync(string contractHtml, CancellationToken cancellationToken = default)
     {
-        var edgePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe");
-        if (!File.Exists(edgePath))
+        var edgePath = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe")
+        }.FirstOrDefault(File.Exists);
+        if (string.IsNullOrWhiteSpace(edgePath))
             throw new InvalidOperationException("Không tìm thấy Microsoft Edge để xuất hợp đồng A4 thành PDF.");
 
         var tempRoot = Path.Combine(Path.GetTempPath(), "TechRentalContracts");
@@ -39,6 +43,8 @@ public static class RentalContractPdfGenerator
             startInfo.ArgumentList.Add(new Uri(htmlPath).AbsoluteUri);
 
             using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Không khởi chạy được Microsoft Edge để xuất hợp đồng.");
+            var stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stdErrTask = process.StandardError.ReadToEndAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             try
@@ -51,17 +57,23 @@ public static class RentalContractPdfGenerator
                 throw new InvalidOperationException("Xuất hợp đồng PDF quá thời gian cho phép.");
             }
 
+            await Task.WhenAll(stdOutTask, stdErrTask);
             if (process.ExitCode != 0 || !File.Exists(pdfPath) || new FileInfo(pdfPath).Length == 0)
             {
-                var error = await process.StandardError.ReadToEndAsync(cancellationToken);
-                throw new InvalidOperationException($"Microsoft Edge không xuất được hợp đồng PDF. {error}");
+                throw new InvalidOperationException($"Microsoft Edge không xuất được hợp đồng PDF. {stdErrTask.Result}");
             }
 
             return await File.ReadAllBytesAsync(pdfPath, cancellationToken);
         }
         finally
         {
-            if (Directory.Exists(workDirectory)) Directory.Delete(workDirectory, recursive: true);
+            try
+            {
+                if (Directory.Exists(workDirectory)) Directory.Delete(workDirectory, recursive: true);
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

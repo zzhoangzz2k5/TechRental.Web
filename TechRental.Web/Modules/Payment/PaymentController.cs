@@ -33,6 +33,7 @@ public sealed class PaymentController : Controller
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
             .SingleOrDefaultAsync(item => item.RentalOrderId == orderId && item.RentalOrder.UserId == user.Id
+                && item.RentalOrder.Status == OrderStatus.Pending
                 && item.Status == PaymentStatus.Pending && item.Type == PaymentType.RentalAndDeposit, cancellationToken);
         if (payment is null) return NotFound();
 
@@ -46,7 +47,8 @@ public sealed class PaymentController : Controller
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
             .SingleOrDefaultAsync(item => item.Id == paymentId && item.RentalOrder.UserId == user.Id && item.Status == PaymentStatus.Pending
-                && (item.Type == PaymentType.RentalAndDeposit || item.Type == PaymentType.Extension), cancellationToken);
+                && ((item.Type == PaymentType.RentalAndDeposit && item.RentalOrder.Status == OrderStatus.Pending)
+                    || (item.Type == PaymentType.Extension && item.RentalOrder.Status == OrderStatus.Renting)), cancellationToken);
         if (payment is null) return NotFound();
         return await DispatchPaymentAsync(payment, user.Id, cancellationToken);
     }
@@ -90,6 +92,8 @@ public sealed class PaymentController : Controller
         catch (InvalidOperationException exception)
         {
             TempData["PaymentError"] = exception.Message;
+            if (payment.Type == PaymentType.Extension)
+                return RedirectToAction(nameof(Extension), new { paymentId = payment.Id });
             return RedirectToAction("OrderCreated", "Booking", new { id = orderId });
         }
     }
@@ -100,7 +104,9 @@ public sealed class PaymentController : Controller
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.AsNoTracking().Include(p => p.RentalOrder)
-            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id && p.Type == PaymentType.Extension && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
+            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
+                && p.RentalOrder.Status == OrderStatus.Renting
+                && p.Type == PaymentType.Extension && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         return payment is null ? NotFound() : View("Extension", new ExtensionPaymentViewModel { Payment = payment });
     }
 
@@ -111,7 +117,8 @@ public sealed class PaymentController : Controller
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.AsNoTracking().Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
-                && (p.Type == PaymentType.RentalAndDeposit || p.Type == PaymentType.Extension)
+                && ((p.Type == PaymentType.RentalAndDeposit && p.RentalOrder.Status == OrderStatus.Pending)
+                    || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
         var isLocked = payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
@@ -127,7 +134,8 @@ public sealed class PaymentController : Controller
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
-                && (p.Type == PaymentType.RentalAndDeposit || p.Type == PaymentType.Extension)
+                && ((p.Type == PaymentType.RentalAndDeposit && p.RentalOrder.Status == OrderStatus.Pending)
+                    || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
         if (payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
@@ -136,16 +144,31 @@ public sealed class PaymentController : Controller
             TempData["PaymentError"] = "Giao dịch trước vẫn đang chờ cổng thanh toán. Hãy quay lại từ cổng để hoàn tất hoặc hủy trước khi đổi cách khác.";
             return RedirectToAction(nameof(Choose), new { paymentId });
         }
+        var targetPaymentId = payment.Id;
         if (payment.Status == PaymentStatus.Failed)
         {
+            if (!string.IsNullOrWhiteSpace(payment.MerchantReference))
+            {
+                var replacement = new PaymentTransaction
+                {
+                    RentalOrderId = payment.RentalOrderId,
+                    Amount = payment.Amount,
+                    Method = method,
+                    Type = payment.Type,
+                    Status = PaymentStatus.Pending,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                _db.PaymentTransactions.Add(replacement);
+                await _db.SaveChangesAsync(cancellationToken);
+                return RedirectToAction(nameof(StartTransaction), new { paymentId = replacement.Id });
+            }
             payment.Status = PaymentStatus.Pending;
-            payment.MerchantReference = null;
             payment.ProviderTransactionCode = null;
             payment.CompletedAtUtc = null;
         }
         payment.Method = method;
         await _db.SaveChangesAsync(cancellationToken);
-        return RedirectToAction(nameof(StartTransaction), new { paymentId });
+        return RedirectToAction(nameof(StartTransaction), new { paymentId = targetPaymentId });
     }
 
     [Authorize(Roles = "Customer"), HttpPost("chon/{paymentId:int}/huy"), ValidateAntiForgeryToken]
@@ -155,12 +178,12 @@ public sealed class PaymentController : Controller
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
-                && (p.Type == PaymentType.RentalAndDeposit || p.Type == PaymentType.Extension)
+                && ((p.Type == PaymentType.RentalAndDeposit && p.RentalOrder.Status == OrderStatus.Pending)
+                    || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && p.Status == PaymentStatus.Pending, cancellationToken);
         if (payment is null) return NotFound();
 
         payment.Status = PaymentStatus.Failed;
-        payment.MerchantReference = null;
         payment.ProviderTransactionCode = $"USER-RESELECT:{payment.Method}";
         payment.CompletedAtUtc = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
@@ -175,7 +198,9 @@ public sealed class PaymentController : Controller
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
-            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id && p.Type == PaymentType.Extension && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
+            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
+                && p.RentalOrder.Status == OrderStatus.Renting
+                && p.Type == PaymentType.Extension && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
         if (payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash && !string.IsNullOrWhiteSpace(payment.MerchantReference) && payment.Method != method)
         {
@@ -184,14 +209,26 @@ public sealed class PaymentController : Controller
         }
         if (payment.Status == PaymentStatus.Failed)
         {
+            if (!string.IsNullOrWhiteSpace(payment.MerchantReference))
+            {
+                var replacement = new PaymentTransaction
+                {
+                    RentalOrderId = payment.RentalOrderId,
+                    Amount = payment.Amount,
+                    Method = method,
+                    Type = payment.Type,
+                    Status = PaymentStatus.Pending,
+                    CreatedAtUtc = DateTime.UtcNow
+                };
+                _db.PaymentTransactions.Add(replacement);
+                await _db.SaveChangesAsync(cancellationToken);
+                return RedirectToAction(nameof(StartTransaction), new { paymentId = replacement.Id });
+            }
             payment.Status = PaymentStatus.Pending;
-            payment.MerchantReference = null;
             payment.ProviderTransactionCode = null;
             payment.CompletedAtUtc = null;
         }
         payment.Method = method;
-        if (method == PaymentMethod.VietQR)
-            payment.MerchantReference ??= $"EXT{payment.Id:D10}{Guid.NewGuid():N}"[..40];
         await _db.SaveChangesAsync(cancellationToken);
         return RedirectToAction(nameof(StartTransaction), new { paymentId = payment.Id });
     }
@@ -202,7 +239,9 @@ public sealed class PaymentController : Controller
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
-            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id && p.Type == PaymentType.Extension && p.Status == PaymentStatus.Pending, cancellationToken);
+            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
+                && p.RentalOrder.Status == OrderStatus.Renting
+                && p.Type == PaymentType.Extension && p.Status == PaymentStatus.Pending, cancellationToken);
         if (payment is null) return NotFound();
         payment.Status = PaymentStatus.Failed;
         payment.CompletedAtUtc = DateTime.UtcNow;
@@ -214,11 +253,32 @@ public sealed class PaymentController : Controller
     [AllowAnonymous, HttpGet("vnpay-return")]
     public async Task<IActionResult> VnPayReturn(CancellationToken cancellationToken)
     {
-        var result = await _vnPayService.ProcessCallbackAsync(Request.Query, cancellationToken);
+        VnPayCallbackResult result;
+        try
+        {
+            result = await _vnPayService.ProcessCallbackAsync(Request.Query, cancellationToken);
+        }
+        catch (InvalidOperationException exception)
+        {
+            TempData["PaymentError"] = exception.Message;
+            return RedirectToAction("Index", "Home");
+        }
+
         if (!result.IsValid || !result.OrderId.HasValue)
         {
             TempData["PaymentError"] = result.Message;
             return RedirectToAction("Index", "Home");
+        }
+        if (!result.IsPaid)
+        {
+            TempData["PaymentError"] = "Thanh toán VNPay chưa thành công hoặc đã bị hủy.";
+        }
+
+        if (result.IsExtensionPayment)
+        {
+            return User.Identity?.IsAuthenticated == true
+                ? RedirectToAction("MyOrders", "Booking")
+                : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("MyOrders", "Booking") });
         }
 
         if (User.Identity?.IsAuthenticated != true)
@@ -232,31 +292,42 @@ public sealed class PaymentController : Controller
     public async Task<IActionResult> MomoReturn(CancellationToken cancellationToken)
     {
         var reference = Request.Query["orderId"].ToString();
+        if (string.IsNullOrWhiteSpace(reference)) return RedirectToAction("Index", "Home");
         var payment = await _db.PaymentTransactions.AsNoTracking().Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.MerchantReference == reference, cancellationToken);
         if (payment is null) return RedirectToAction("Index", "Home");
-        if (long.TryParse(Request.Query["amount"], out var amount)
-            && long.TryParse(Request.Query["transId"], out var transactionId)
-            && long.TryParse(Request.Query["responseTime"], out var responseTime)
-            && int.TryParse(Request.Query["resultCode"], out var resultCode))
+        try
         {
-            var notification = new MomoNotification
+            if (long.TryParse(Request.Query["amount"], out var amount)
+                && long.TryParse(Request.Query["transId"], out var transactionId)
+                && long.TryParse(Request.Query["responseTime"], out var responseTime)
+                && int.TryParse(Request.Query["resultCode"], out var resultCode))
             {
-                PartnerCode = Request.Query["partnerCode"].ToString(),
-                OrderId = reference,
-                RequestId = Request.Query["requestId"].ToString(),
-                Amount = amount,
-                OrderInfo = Request.Query["orderInfo"].ToString(),
-                OrderType = Request.Query["orderType"].ToString(),
-                TransId = transactionId,
-                ResultCode = resultCode,
-                Message = Request.Query["message"].ToString(),
-                PayType = Request.Query["payType"].ToString(),
-                ResponseTime = responseTime,
-                ExtraData = Request.Query["extraData"].ToString(),
-                Signature = Request.Query["signature"].ToString()
-            };
-            await _momoService.ProcessIpnAsync(notification, cancellationToken);
+                var notification = new MomoNotification
+                {
+                    PartnerCode = Request.Query["partnerCode"].ToString(),
+                    OrderId = reference,
+                    RequestId = Request.Query["requestId"].ToString(),
+                    Amount = amount,
+                    OrderInfo = Request.Query["orderInfo"].ToString(),
+                    OrderType = Request.Query["orderType"].ToString(),
+                    TransId = transactionId,
+                    ResultCode = resultCode,
+                    Message = Request.Query["message"].ToString(),
+                    PayType = Request.Query["payType"].ToString(),
+                    ResponseTime = responseTime,
+                    ExtraData = Request.Query["extraData"].ToString(),
+                    Signature = Request.Query["signature"].ToString()
+                };
+                var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
+                if (!accepted || resultCode != 0)
+                    TempData["PaymentError"] = "Thanh toán MoMo chưa thành công hoặc chữ ký không hợp lệ.";
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            TempData["PaymentError"] = exception.Message;
+            return RedirectToAction("Index", "Home");
         }
         if (payment.Type == PaymentType.Extension)
             return RedirectToAction("MyOrders", "Booking");
@@ -266,17 +337,35 @@ public sealed class PaymentController : Controller
     }
 
     [AllowAnonymous, HttpPost("momo-ipn")]
-    public async Task<IActionResult> MomoIpn([FromBody] MomoNotification notification, CancellationToken cancellationToken)
+    public async Task<IActionResult> MomoIpn([FromBody] MomoNotification? notification, CancellationToken cancellationToken)
     {
-        var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
-        return accepted ? NoContent() : BadRequest(new { message = "Invalid notification" });
+        if (notification is null || string.IsNullOrWhiteSpace(notification.Signature))
+            return BadRequest(new { message = "Invalid notification" });
+        try
+        {
+            var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
+            return accepted ? NoContent() : BadRequest(new { message = "Invalid notification" });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return StatusCode(503, new { message = exception.Message });
+        }
     }
 
     [AllowAnonymous, HttpGet("vnpay-ipn")]
     public async Task<IActionResult> VnPayIpn(CancellationToken cancellationToken)
     {
-        var result = await _vnPayService.ProcessCallbackAsync(Request.Query, cancellationToken);
-        return Json(new { RspCode = result.ResponseCode, Message = result.Message });
+        try
+        {
+            var result = await _vnPayService.ProcessCallbackAsync(Request.Query, cancellationToken);
+            var rspCode = result.AlreadyProcessed ? "02" : result.ResponseCode;
+            var message = result.AlreadyProcessed ? "Order already confirmed" : result.Message;
+            return Json(new { RspCode = rspCode, Message = message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Json(new { RspCode = "99", Message = exception.Message });
+        }
     }
 
     [Authorize(Roles = "Customer"), HttpGet("ket-qua/{orderId:int}")]

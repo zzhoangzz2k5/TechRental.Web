@@ -91,6 +91,8 @@ public sealed class BookingController : Controller
     [Authorize(Roles = "Customer"), HttpGet("bao-gia")]
     public async Task<IActionResult> Quote(DateTime? startDate, DateTime? endDate, DepositOption depositOption, string? couponCode, CancellationToken cancellationToken)
     {
+        if (!Enum.IsDefined(depositOption))
+            return BadRequest(new { message = "Hình thức đặt cọc không hợp lệ." });
         try
         {
             var model = new CheckoutViewModel { StartDate = startDate, EndDate = endDate, DepositOption = depositOption, CouponCode = couponCode };
@@ -222,7 +224,6 @@ public sealed class BookingController : Controller
         {
             if (payment.Type == PaymentType.Refund) continue;
             payment.Status = PaymentStatus.Failed;
-            payment.MerchantReference = null;
             payment.ProviderTransactionCode = "USER-CANCELLED-ORDER";
             payment.CompletedAtUtc = DateTime.UtcNow;
         }

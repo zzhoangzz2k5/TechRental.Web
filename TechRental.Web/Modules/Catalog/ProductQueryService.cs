@@ -28,9 +28,8 @@ public sealed class ProductQueryService
         };
     }
 
-    public async Task<CatalogIndexViewModel> SearchAsync(string? searchText, int? categoryId, int page = 1, CancellationToken cancellationToken = default)
+    public async Task<CatalogIndexViewModel> SearchAsync(string? searchText, int? categoryId, int page = 1, string? sort = null, CancellationToken cancellationToken = default)
     {
-        page = Math.Max(1, page);
         const int pageSize = 12;
         var query = BuildProductQuery();
         var trimmedSearch = searchText?.Trim();
@@ -49,8 +48,23 @@ public sealed class ProductQueryService
             query = query.Where(product => product.CategoryId == categoryId.Value);
         }
 
+        var normalizedSort = sort?.Trim().ToLowerInvariant() switch
+        {
+            "price_asc" or "price_desc" or "rating" => sort.Trim().ToLowerInvariant(),
+            _ => "name"
+        };
+        var orderedQuery = normalizedSort switch
+        {
+            "price_asc" => query.OrderBy(product => product.RentalPricePerDay).ThenBy(product => product.Name),
+            "price_desc" => query.OrderByDescending(product => product.RentalPricePerDay).ThenBy(product => product.Name),
+            "rating" => query.OrderByDescending(product => product.Reviews.Select(review => (double?)review.Rating).Average() ?? 0.0).ThenBy(product => product.Name),
+            _ => query.OrderBy(product => product.Name)
+        };
+
         var filteredCount = await query.CountAsync(cancellationToken);
-        var products = await query.OrderBy(product => product.Name).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+        var totalPages = Math.Max(1, (int)Math.Ceiling(filteredCount / (double)pageSize));
+        page = Math.Clamp(page, 1, totalPages);
+        var products = await orderedQuery.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         return new CatalogIndexViewModel
         {
             Categories = await GetCategoriesAsync(cancellationToken),
@@ -58,9 +72,10 @@ public sealed class ProductQueryService
             TotalProductCount = await _db.Products.CountAsync(product => product.IsActive, cancellationToken),
             FilteredProductCount = filteredCount,
             CurrentPage = page,
-            TotalPages = Math.Max(1, (int)Math.Ceiling(filteredCount / (double)pageSize)),
+            TotalPages = totalPages,
             SearchText = trimmedSearch,
-            SelectedCategoryId = categoryId
+            SelectedCategoryId = categoryId,
+            Sort = normalizedSort
         };
     }
 

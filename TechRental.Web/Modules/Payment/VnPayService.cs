@@ -32,13 +32,14 @@ public sealed class VnPayService
             ?? throw new InvalidOperationException("Không tìm thấy khoản thanh toán đang chờ cho đơn này.");
         if (payment.Amount <= 0) throw new InvalidOperationException("Số tiền thanh toán không hợp lệ.");
 
-        payment.MerchantReference ??= $"TR{payment.Id:D10}{Guid.NewGuid():N}"[..28];
+        payment.MerchantReference = $"TR{payment.Id:D10}{Guid.NewGuid():N}"[..28];
         await _db.SaveChangesAsync(cancellationToken);
 
         var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7));
         var expire = now.AddMinutes(Math.Clamp(_options.ExpireMinutes, 5, 30));
         var remoteIp = request.HttpContext.Connection.RemoteIpAddress;
         var ipAddress = remoteIp?.IsIPv4MappedToIPv6 == true ? remoteIp.MapToIPv4().ToString() : remoteIp?.ToString() ?? "127.0.0.1";
+        if (ipAddress == "::1") ipAddress = "127.0.0.1";
         var values = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["vnp_Version"] = "2.1.0",
@@ -59,9 +60,9 @@ public sealed class VnPayService
         };
         if (!string.IsNullOrWhiteSpace(bankCode)) values["vnp_BankCode"] = bankCode;
 
-        var hashData = string.Join("&", values.Select(pair => $"{pair.Key}={pair.Value}"));
+        var hashData = string.Join("&", values.Select(pair => $"{WebUtility.UrlEncode(pair.Key)}={WebUtility.UrlEncode(pair.Value)}"));
         var signature = HmacSha512(_options.HashSecret, hashData);
-        var query = string.Join("&", values.Select(pair => $"{WebUtility.UrlEncode(pair.Key)}={WebUtility.UrlEncode(pair.Value)}"));
+        var query = hashData;
         return $"{_options.BaseUrl}?{query}&vnp_SecureHash={signature}";
     }
 
@@ -69,12 +70,16 @@ public sealed class VnPayService
     {
         EnsureConfigured();
         var providedHash = query["vnp_SecureHash"].ToString();
-        var values = query.Where(pair => !string.Equals(pair.Key, "vnp_SecureHash", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(pair.Key, "vnp_SecureHashType", StringComparison.OrdinalIgnoreCase))
+        var values = query.Where(pair => pair.Key.StartsWith("vnp_", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(pair.Key, "vnp_SecureHash", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(pair.Key, "vnp_SecureHashType", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(pair.Value.ToString()))
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.Ordinal);
-        var hashData = string.Join("&", values.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
+        var hashData = string.Join("&", values.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => $"{WebUtility.UrlEncode(pair.Key)}={WebUtility.UrlEncode(pair.Value)}"));
         var expectedHash = HmacSha512(_options.HashSecret, hashData);
-        if (!FixedTimeEquals(providedHash, expectedHash))
+        if (!FixedTimeEquals(providedHash, expectedHash)
+            || !string.Equals(query["vnp_TmnCode"].ToString(), _options.TmnCode.Trim(), StringComparison.Ordinal))
         {
             return new VnPayCallbackResult { IsValid = false, ResponseCode = "97", Message = "Invalid signature" };
         }
@@ -82,19 +87,20 @@ public sealed class VnPayService
         var txnRef = query["vnp_TxnRef"].ToString();
         var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
             .SingleOrDefaultAsync(item => item.MerchantReference == txnRef, cancellationToken);
-        if (payment is null)
+        if (payment is null || payment.Method is not (PaymentMethod.VNPay or PaymentMethod.Visa))
             return new VnPayCallbackResult { IsValid = true, ResponseCode = "01", Message = "Order not found" };
 
+        var isExtension = payment.Type == PaymentType.Extension;
         var amountValid = long.TryParse(query["vnp_Amount"], NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
             && amount == checked((long)decimal.Round(payment.Amount * 100m, 0, MidpointRounding.AwayFromZero));
         if (!amountValid)
-            return new VnPayCallbackResult { IsValid = true, OrderId = payment.RentalOrderId, ResponseCode = "04", Message = "Invalid amount" };
+            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "04", Message = "Invalid amount" };
 
         if (payment.Status == PaymentStatus.Succeeded)
-            return new VnPayCallbackResult { IsValid = true, IsPaid = true, AlreadyProcessed = true, OrderId = payment.RentalOrderId, ResponseCode = "00", Message = "Confirm Success" };
+            return new VnPayCallbackResult { IsValid = true, IsPaid = true, AlreadyProcessed = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "00", Message = "Confirm Success" };
 
         if (payment.Status != PaymentStatus.Pending || payment.RentalOrder.Status == OrderStatus.Cancelled)
-            return new VnPayCallbackResult { IsValid = true, OrderId = payment.RentalOrderId, ResponseCode = "02", Message = "Order already processed" };
+            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "02", Message = "Order already processed" };
 
         var paid = query["vnp_ResponseCode"] == "00" && query["vnp_TransactionStatus"] == "00";
         payment.Status = paid ? PaymentStatus.Succeeded : PaymentStatus.Failed;
@@ -109,8 +115,9 @@ public sealed class VnPayService
         {
             IsValid = true,
             IsPaid = paid,
+            IsExtensionPayment = isExtension,
             OrderId = payment.RentalOrderId,
-            ResponseCode = paid ? "00" : "00",
+            ResponseCode = "00",
             Message = paid ? "Confirm Success" : "Payment not successful"
         };
     }

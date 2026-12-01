@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
+using TechRental.Web.Domain;
 using TechRental.Web.Modules.Catalog;
 
 namespace TechRental.Web.Modules.Booking;
@@ -23,6 +24,7 @@ public sealed class CartService
     {
         if (quantity is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Số lượng phải từ 1 đến 10.");
         if (startDate.HasValue != endDate.HasValue) throw new ArgumentOutOfRangeException(nameof(startDate), "Vui lòng chọn cả ngày nhận và ngày trả.");
+        if (startDate.HasValue) ValidateDateRange(startDate.Value, endDate!.Value);
         var product = await _db.Products.AsNoTracking().SingleOrDefaultAsync(item => item.Id == productId && item.IsActive, cancellationToken);
         if (product is null) throw new KeyNotFoundException("Không tìm thấy thiết bị đang hoạt động.");
 
@@ -59,7 +61,11 @@ public sealed class CartService
 
     public (DateTime StartDate, DateTime EndDate)? GetDateRange() => ReadDateRange();
 
-    public void RememberDateRange(DateTime startDate, DateTime endDate) => SaveDateRange(startDate, endDate);
+    public void RememberDateRange(DateTime startDate, DateTime endDate)
+    {
+        if (startDate.Date >= VietnamClock.Today && endDate.Date >= startDate.Date && (endDate.Date - startDate.Date).Days <= 89)
+            SaveDateRange(startDate, endDate);
+    }
 
     public void Remove(int productId)
     {
@@ -85,6 +91,12 @@ public sealed class CartService
             .Include(product => product.Category)
             .OrderBy(product => product.Name)
             .ToListAsync(cancellationToken);
+
+        var activeIds = products.Select(product => product.Id).ToHashSet();
+        if (activeIds.Count != lines.Count)
+        {
+            SaveLines(lines.Where(line => activeIds.Contains(line.ProductId)).ToList());
+        }
 
         var range = ReadDateRange();
         var cartItems = new List<CartLineViewModel>();
@@ -150,5 +162,15 @@ public sealed class CartService
         var session = (_httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP request.")).Session;
         session.SetString("techrental.cart.start", startDate.Date.ToString("yyyy-MM-dd"));
         session.SetString("techrental.cart.end", endDate.Date.ToString("yyyy-MM-dd"));
+    }
+
+    private static void ValidateDateRange(DateTime startDate, DateTime endDate)
+    {
+        if (startDate.Date < VietnamClock.Today)
+            throw new ArgumentOutOfRangeException(nameof(startDate), "Ngày nhận không thể nằm trong quá khứ.");
+        if (endDate.Date < startDate.Date)
+            throw new ArgumentOutOfRangeException(nameof(endDate), "Ngày trả phải cùng hoặc sau ngày nhận.");
+        if ((endDate.Date - startDate.Date).Days > 89)
+            throw new ArgumentOutOfRangeException(nameof(endDate), "Một lượt thuê không thể dài hơn 90 ngày.");
     }
 }

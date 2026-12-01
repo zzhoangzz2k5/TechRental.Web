@@ -16,7 +16,7 @@
             <form class="detail-booking" id="availabilityForm" method="post" asp-controller="Booking" asp-action="AddToCart">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="productId" value="@Model.Product.Id" />
-                <div class="detail-date-grid"><label>Ngày nhận<input type="date" id="startDate" name="startDate" required /></label><label>Ngày trả<input type="date" id="endDate" name="endDate" required /></label><label>Số lượng<input type="number" name="quantity" id="quantity" value="1" min="1" max="10" required /></label></div>
+                <div class="detail-date-grid"><label>Ngày nhận<input type="date" id="startDate" name="startDate" required /></label><label>Ngày trả<input type="date" id="endDate" name="endDate" required /></label><label>Số lượng<input type="number" name="quantity" id="quantity" value="1" min="1" max="@Math.Max(1, Math.Min(10, Model.AvailableNow))" required /></label></div>
                 <div class="availability-result" id="availabilityResult" aria-live="polite">Chọn ngày nhận và ngày trả để kiểm tra lịch.</div>
                 <button class="btn btn-cyan w-100" type="submit">Thêm vào giỏ thuê <i class="bi bi-bag-plus"></i></button>
             </form>
@@ -36,14 +36,25 @@
             @if (TempData["Success"] is string success) { <div class="alert alert-success py-2 small">@success</div> }
             @if (TempData["Error"] is string error) { <div class="alert alert-warning py-2 small">@error</div> }
             @if (Model.Reviews.Count == 0) { <p class="muted-copy">Chưa có đánh giá. Trả thiết bị xong, bạn có thể chia sẻ trải nghiệm thuê.</p> }
-            else { <div class="review-list">@foreach (var review in Model.Reviews) { <article class="review-item"><div><strong>@review.CustomerName</strong><span class="rating-stars">@for (var star = 0; star < review.Rating; star++) { <i class="bi bi-star-fill"></i> }</span></div><small>@review.CreatedAtUtc.ToLocalTime().ToString("dd/MM/yyyy")</small><p>@review.Comment</p></article> }</div> }
+            else { <div class="review-list">@foreach (var review in Model.Reviews) { <article class="review-item"><div><strong>@review.CustomerName</strong><span class="rating-stars">@for (var star = 0; star < review.Rating; star++) { <i class="bi bi-star-fill"></i> }</span></div><small>@TechRental.Web.Domain.VietnamClock.FromUtc(review.CreatedAtUtc).ToString("dd/MM/yyyy")</small><p>@review.Comment</p></article> }</div> }
             @if (User.Identity?.IsAuthenticated == true && User.IsInRole("Customer"))
             {
-                <form class="review-form" method="post" asp-controller="Catalog" asp-action="Review" asp-route-id="@Model.Product.Id">
-                    @Html.AntiForgeryToken()
-                    <label for="reviewRating">Đánh giá của bạn</label><select name="Rating" id="reviewRating"><option value="5">5 sao</option><option value="4">4 sao</option><option value="3">3 sao</option><option value="2">2 sao</option><option value="1">1 sao</option></select>
-                    <textarea name="Comment" maxlength="1200" placeholder="Chia sẻ trải nghiệm sau khi thuê xong..."></textarea><button class="btn btn-cyan btn-sm" type="submit">Gửi đánh giá</button>
-                </form>
+                @if (Model.CanReview)
+                {
+                    <form class="review-form" method="post" asp-controller="Catalog" asp-action="Review" asp-route-id="@Model.Product.Id">
+                        @Html.AntiForgeryToken()
+                        <label for="reviewRating">Đánh giá của bạn</label><select name="Rating" id="reviewRating"><option value="5">5 sao</option><option value="4">4 sao</option><option value="3">3 sao</option><option value="2">2 sao</option><option value="1">1 sao</option></select>
+                        <textarea name="Comment" maxlength="1200" aria-label="Nội dung đánh giá" placeholder="Chia sẻ trải nghiệm sau khi thuê xong..."></textarea><button class="btn btn-cyan btn-sm" type="submit">Gửi đánh giá</button>
+                    </form>
+                }
+                else if (Model.HasReviewed)
+                {
+                    <p class="muted-copy mt-3">Bạn đã gửi đánh giá cho thiết bị này.</p>
+                }
+                else
+                {
+                    <p class="muted-copy mt-3">Bạn có thể gửi đánh giá sau khi đã thuê và hoàn trả thiết bị này.</p>
+                }
             }
         </div>
     </section>
@@ -58,20 +69,28 @@
     const qty = document.getElementById('quantity');
     const result = document.getElementById('availabilityResult');
     const submit = form.querySelector('button[type="submit"]');
-    const today = new Date();
-    const dateText = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const dateText = '@TechRental.Web.Domain.VietnamClock.Today.ToString("yyyy-MM-dd")';
     start.min = dateText; end.min = dateText;
+    let activeController = null;
     start.addEventListener('change', () => { end.min = start.value || dateText; if (end.value && end.value < start.value) end.value = start.value; check(); });
-    end.addEventListener('change', check); qty.addEventListener('change', check);
+    end.addEventListener('change', check); qty.addEventListener('change', check); qty.addEventListener('input', check);
     async function check() {
-        if (!start.value || !end.value || end.value < start.value) { result.textContent = 'Chọn ngày hợp lệ để kiểm tra lịch.'; result.className = 'availability-result'; submit.disabled = true; return; }
+        const qtyVal = parseInt(qty.value || '0', 10);
+        if (!start.value || !end.value || end.value < start.value || !Number.isFinite(qtyVal) || qtyVal < 1) { result.textContent = 'Chọn ngày và số lượng hợp lệ để kiểm tra lịch.'; result.className = 'availability-result'; submit.disabled = true; return; }
+        if (activeController) activeController.abort();
+        activeController = new AbortController();
         result.textContent = 'Đang kiểm tra lịch thiết bị...'; result.className = 'availability-result'; submit.disabled = true;
-        const url = `/thiet-bi/availability?productId=@Model.Product.Id&startDate=${encodeURIComponent(start.value)}&endDate=${encodeURIComponent(end.value)}&quantity=${encodeURIComponent(qty.value)}`;
+        const url = `/thiet-bi/availability?productId=@Model.Product.Id&startDate=${encodeURIComponent(start.value)}&endDate=${encodeURIComponent(end.value)}&quantity=${encodeURIComponent(qtyVal)}`;
         try {
-            const response = await fetch(url); const data = await response.json();
+            const response = await fetch(url, { signal: activeController.signal });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const data = await response.json();
             if (data.available) { result.textContent = `Còn ${data.availableQuantity} thiết bị cho khoảng ngày này.`; result.className = 'availability-result available'; submit.disabled = false; }
             else { result.textContent = data.availableQuantity > 0 ? `Chỉ còn ${data.availableQuantity} thiết bị; hãy giảm số lượng hoặc chọn ngày khác.` : 'Thiết bị đã được đặt hết trong khoảng ngày này.'; result.className = 'availability-result unavailable'; }
-        } catch { result.textContent = 'Chưa kiểm tra được lịch. Vui lòng thử lại.'; result.className = 'availability-result unavailable'; }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            result.textContent = 'Chưa kiểm tra được lịch. Vui lòng thử lại.'; result.className = 'availability-result unavailable';
+        }
     }
     form.addEventListener('submit', event => { if (submit.disabled) event.preventDefault(); });
     submit.disabled = true;

@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
+using TechRental.Web.Domain;
 using TechRental.Web.Domain.Entities;
 using TechRental.Web.Domain.Enums;
 using TechRental.Web.Modules.Booking;
@@ -28,9 +30,10 @@ public sealed class OrderProcessController : Controller
     private readonly IRazorViewEngine _viewEngine;
     private readonly ITempDataProvider _tempDataProvider;
     private readonly IModelMetadataProvider _metadataProvider;
+    private readonly RentalPolicyOptions _policy;
     private readonly ILogger<OrderProcessController> _logger;
 
-    public OrderProcessController(OrderProcessService orderService, RefundService refundService, ExtendRentalService extendRentalService, HandoverPrintService handoverPrintService, ApplicationDbContext db, CashPaymentService cashPaymentService, EmailNotifyService emailNotifyService, IRazorViewEngine viewEngine, ITempDataProvider tempDataProvider, IModelMetadataProvider metadataProvider, ILogger<OrderProcessController> logger)
+    public OrderProcessController(OrderProcessService orderService, RefundService refundService, ExtendRentalService extendRentalService, HandoverPrintService handoverPrintService, ApplicationDbContext db, CashPaymentService cashPaymentService, EmailNotifyService emailNotifyService, IRazorViewEngine viewEngine, ITempDataProvider tempDataProvider, IModelMetadataProvider metadataProvider, IOptions<RentalPolicyOptions> policyOptions, ILogger<OrderProcessController> logger)
     {
         _orderService = orderService;
         _refundService = refundService;
@@ -42,16 +45,18 @@ public sealed class OrderProcessController : Controller
         _viewEngine = viewEngine;
         _tempDataProvider = tempDataProvider;
         _metadataProvider = metadataProvider;
+        _policy = policyOptions.Value;
         _logger = logger;
     }
 
     [HttpGet("")]
-    public async Task<IActionResult> Index(OrderStatus? status, string? searchText, int page = 1, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> Index(OrderStatus? status, string? searchText, int page = 1, bool overdueOnly = false, CancellationToken cancellationToken = default)
     {
-        ViewBag.SelectedStatus = status;
+        ViewBag.SelectedStatus = overdueOnly ? OrderStatus.Renting : status;
+        ViewBag.OverdueOnly = overdueOnly;
         ViewBag.Statuses = Enum.GetValues<OrderStatus>();
         ViewBag.SearchText = searchText?.Trim();
-        return View(await _orderService.GetOrdersAsync(status, page, cancellationToken, searchText));
+        return View(await _orderService.GetOrdersAsync(status, page, cancellationToken, searchText, overdueOnly));
     }
 
     [HttpGet("{id:int}")]
@@ -134,7 +139,6 @@ public sealed class OrderProcessController : Controller
             {
                 if (payment.Type == PaymentType.Refund) continue;
                 payment.Status = PaymentStatus.Failed;
-                payment.MerchantReference = null;
                 payment.ProviderTransactionCode = "STAFF-CANCELLED-ORDER";
                 payment.CompletedAtUtc = DateTime.UtcNow;
             }
@@ -152,6 +156,10 @@ public sealed class OrderProcessController : Controller
     [HttpPost("giao-dich/{paymentId:int}/da-nhan"), ValidateAntiForgeryToken]
     public async Task<IActionResult> MarkPaymentReceived(int paymentId, int orderId, CancellationToken cancellationToken)
     {
+        var resolvedOrderId = await _db.PaymentTransactions.AsNoTracking()
+            .Where(item => item.Id == paymentId)
+            .Select(item => (int?)item.RentalOrderId)
+            .SingleOrDefaultAsync(cancellationToken) ?? orderId;
         try
         {
             var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
@@ -159,7 +167,7 @@ public sealed class OrderProcessController : Controller
             TempData["Success"] = "Đã ghi nhận khoản thanh toán và lưu người thực hiện.";
         }
         catch (InvalidOperationException exception) { TempData["Error"] = exception.Message; }
-        return RedirectToAction(nameof(Details), new { id = orderId });
+        return RedirectToAction(nameof(Details), new { id = resolvedOrderId });
     }
 
     [HttpGet("{id:int}/ban-giao")]
@@ -199,6 +207,11 @@ public sealed class OrderProcessController : Controller
         }
         catch (InvalidOperationException exception)
         {
+            if (string.IsNullOrWhiteSpace(model.OrderCode))
+            {
+                var order = await _orderService.GetOrderAsync(id, cancellationToken);
+                if (order is not null) { model.OrderCode = order.OrderCode; model.DueDate = order.EndDate; }
+            }
             ModelState.AddModelError(string.Empty, exception.Message);
             return View(model);
         }
@@ -209,11 +222,15 @@ public sealed class OrderProcessController : Controller
     {
         var order = await _orderService.GetOrderAsync(id, cancellationToken);
         if (order is null) return NotFound();
+        var (lateDays, dailyLateFee, estimatedLateFee) = _policy.CalculateOverdue(order);
         return View(new OrderInspectionViewModel
         {
             OrderId = order.Id,
             OrderCode = order.OrderCode,
             DueDate = order.EndDate,
+            LateDays = lateDays,
+            DailyLateFee = dailyLateFee,
+            EstimatedLateFee = estimatedLateFee,
             Checklist = order.Details.SelectMany(detail => detail.AccessoryChecklists).Select(item => new ChecklistRowViewModel
             {
                 ChecklistId = item.Id,
@@ -227,6 +244,9 @@ public sealed class OrderProcessController : Controller
     [HttpPost("{id:int}/nhan-tra"), ValidateAntiForgeryToken]
     public async Task<IActionResult> Return(int id, OrderInspectionViewModel model, CancellationToken cancellationToken)
     {
+        if (id <= 0) id = model.OrderId;
+        if (id <= 0) return BadRequest("Không xác định được đơn cần nhận trả.");
+        model.OrderId = id;
         try
         {
             var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
@@ -242,17 +262,78 @@ public sealed class OrderProcessController : Controller
         }
         catch (InvalidOperationException exception)
         {
+            var order = await _orderService.GetOrderAsync(id, cancellationToken);
+            if (order is not null)
+            {
+                model.OrderCode = order.OrderCode;
+                model.DueDate = order.EndDate;
+                (model.LateDays, model.DailyLateFee, model.EstimatedLateFee) = _policy.CalculateOverdue(order);
+            }
             ModelState.AddModelError(string.Empty, exception.Message);
             return View(model);
         }
     }
 
+    [HttpPost("{id:int}/nhac-tra"), ValidateAntiForgeryToken]
+    public async Task<IActionResult> SendReturnNotice(int id, CancellationToken cancellationToken)
+    {
+        var order = await _orderService.GetOrderAsync(id, cancellationToken);
+        if (order is null) return NotFound();
+        if (order.Status != OrderStatus.Renting)
+        {
+            TempData["Error"] = "Chỉ gửi email nhắc trả cho đơn đang thuê.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+
+        var today = VietnamClock.Today;
+        var dueDate = order.EndDate.Date;
+        bool sent;
+        string noticeLabel;
+        if (dueDate < today)
+        {
+            var lateDays = (today - dueDate).Days;
+            sent = await _emailNotifyService.SendOverdueWarningAsync(order.User, order, _policy, lateDays, cancellationToken);
+            noticeLabel = $"cảnh báo quá hạn {lateDays} ngày";
+        }
+        else if (dueDate == today)
+        {
+            sent = await _emailNotifyService.SendDueTodayWarningAsync(order.User, order, _policy, cancellationToken);
+            noticeLabel = "cảnh báo đến hạn trả hôm nay";
+        }
+        else
+        {
+            sent = await _emailNotifyService.SendReturnReminderAsync(order.User, order, _policy, cancellationToken);
+            noticeLabel = "nhắc lịch trả thiết bị";
+        }
+
+        if (sent)
+        {
+            order.ReturnReminderSentAtUtc = DateTime.UtcNow;
+            await _db.SaveChangesAsync(cancellationToken);
+            TempData["Success"] = $"Đã gửi email {noticeLabel} kèm bảng phí trễ hạn tới {order.User.Email}.";
+        }
+        else
+        {
+            TempData["Error"] = "Chưa gửi được email. Hãy kiểm tra cấu hình SMTP và địa chỉ email khách hàng.";
+        }
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
     [HttpPost("giao-dich/{paymentId:int}/tat-toan"), ValidateAntiForgeryToken]
     public async Task<IActionResult> Settle(int paymentId, int orderId, CancellationToken cancellationToken)
     {
-        try { await _refundService.SettleAsync(paymentId, cancellationToken); TempData["Success"] = "Đã ghi nhận hoàn cọc/phí phạt. Trạng thái đơn được cập nhật."; }
+        var resolvedOrderId = await _db.PaymentTransactions.AsNoTracking()
+            .Where(item => item.Id == paymentId)
+            .Select(item => (int?)item.RentalOrderId)
+            .SingleOrDefaultAsync(cancellationToken) ?? orderId;
+        try
+        {
+            var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            await _refundService.SettleAsync(paymentId, staffId, cancellationToken);
+            TempData["Success"] = "Đã ghi nhận hoàn cọc/phí phạt. Trạng thái đơn được cập nhật.";
+        }
         catch (InvalidOperationException exception) { TempData["Error"] = exception.Message; }
-        return RedirectToAction(nameof(Details), new { id = orderId });
+        return RedirectToAction(nameof(Details), new { id = resolvedOrderId });
     }
 
     [HttpPost("{id:int}/hoan-coc"), ValidateAntiForgeryToken]
@@ -260,7 +341,8 @@ public sealed class OrderProcessController : Controller
     {
         try
         {
-            await _refundService.RecordDepositRefundAsync(id, cancellationToken);
+            var staffId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            await _refundService.RecordDepositRefundAsync(id, staffId, cancellationToken);
             TempData["Success"] = "Đã ghi nhận hoàn cọc cho đơn thuê.";
         }
         catch (InvalidOperationException exception) { TempData["Error"] = exception.Message; }

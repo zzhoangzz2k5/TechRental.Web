@@ -61,14 +61,21 @@ public sealed class AuthController : Controller
             return View(model);
         }
 
-        var result = await _signInManager.PasswordSignInAsync(model.Email.Trim(), model.Password, model.RememberMe, lockoutOnFailure: true);
+        var email = model.Email.Trim();
+        var user = await _userManager.FindByEmailAsync(email);
+        if (user is null)
+        {
+            ModelState.AddModelError(string.Empty, "Email hoặc mật khẩu chưa chính xác.");
+            return View(model);
+        }
+
+        var result = await _signInManager.PasswordSignInAsync(user.UserName ?? email, model.Password, model.RememberMe, lockoutOnFailure: true);
         if (result.Succeeded)
         {
+            HttpContext.Session.Clear();
             if (Url.IsLocalUrl(model.ReturnUrl)) return LocalRedirect(model.ReturnUrl!);
 
-            var signedInUser = await _userManager.FindByEmailAsync(model.Email.Trim());
-            if (signedInUser is not null
-                && (await _userManager.IsInRoleAsync(signedInUser, "Admin") || await _userManager.IsInRoleAsync(signedInUser, "Staff")))
+            if (await _userManager.IsInRoleAsync(user, "Admin") || await _userManager.IsInRoleAsync(user, "Staff"))
             {
                 return RedirectToAction("Index", "AdminDashboard");
             }
@@ -118,6 +125,7 @@ public sealed class AuthController : Controller
     public async Task<IActionResult> Logout()
     {
         await _signInManager.SignOutAsync();
+        HttpContext.Session.Clear();
         return RedirectToAction("Index", "Home");
     }
 
@@ -192,7 +200,18 @@ public sealed class AuthController : Controller
     {
         foreach (var error in result.Errors)
         {
-            ModelState.AddModelError(string.Empty, error.Description);
+            var message = error.Code switch
+            {
+                "DuplicateUserName" or "DuplicateEmail" => "Email này đã được đăng ký.",
+                "PasswordTooShort" => "Mật khẩu phải có ít nhất 8 ký tự.",
+                "PasswordRequiresDigit" => "Mật khẩu phải chứa ít nhất một chữ số (0–9).",
+                "PasswordRequiresUpper" => "Mật khẩu phải chứa ít nhất một chữ hoa (A–Z).",
+                "PasswordRequiresLower" => "Mật khẩu phải chứa ít nhất một chữ thường (a–z).",
+                "PasswordMismatch" => "Mật khẩu hiện tại chưa chính xác.",
+                "InvalidToken" => "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
+                _ => error.Description
+            };
+            ModelState.AddModelError(string.Empty, message);
         }
     }
 }

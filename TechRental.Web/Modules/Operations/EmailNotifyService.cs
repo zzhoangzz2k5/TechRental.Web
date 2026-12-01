@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -37,11 +38,57 @@ public sealed class EmailNotifyService
         return SendAsync(user.Email, $"Thông báo kết quả đơn thuê {order.OrderCode}", html, cancellationToken);
     }
 
-    public Task<bool> SendReturnReminderAsync(ApplicationUser user, RentalOrder order, CancellationToken cancellationToken = default)
+    public Task<bool> SendReturnReminderAsync(ApplicationUser user, RentalOrder order, CancellationToken cancellationToken = default) =>
+        SendReturnReminderAsync(user, order, null, cancellationToken);
+
+    public Task<bool> SendReturnReminderAsync(ApplicationUser user, RentalOrder order, RentalPolicyOptions? policy, CancellationToken cancellationToken = default)
     {
         var subject = $"Nhắc lịch trả thiết bị đơn {order.OrderCode}";
-        var html = $"<h2>Nhắc lịch trả thiết bị</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> cần được trả vào ngày {order.EndDate:dd/MM/yyyy}.</p><p>Vui lòng mang đầy đủ thiết bị và phụ kiện theo checklist bàn giao.</p>";
+        var feeNote = policy is not null && order.Details.Count > 0
+            ? BuildLateFeeTableHtml(order, policy)
+            : "<p>Lưu ý: trả thiết bị quá hạn sẽ phát sinh phí trễ hạn theo từng ngày giữ máy.</p>";
+        var html = $"<h2>Nhắc lịch trả thiết bị (còn 1 ngày)</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> sẽ đến hạn trả vào ngày <strong>{order.EndDate:dd/MM/yyyy}</strong>.</p><p>Vui lòng mang đầy đủ thiết bị và phụ kiện theo checklist bàn giao. Nếu cần thuê thêm, hãy gửi yêu cầu gia hạn trên hệ thống trước khi hết hạn.</p>{feeNote}";
         return SendAsync(user.Email, subject, html, cancellationToken);
+    }
+
+    public Task<bool> SendDueTodayWarningAsync(ApplicationUser user, RentalOrder order, RentalPolicyOptions policy, CancellationToken cancellationToken = default)
+    {
+        var subject = $"Cảnh báo đến hạn trả thiết bị hôm nay · Đơn {order.OrderCode}";
+        var feeTable = BuildLateFeeTableHtml(order, policy);
+        var html = $"<h2 style=\"color:#b45309;\">Cảnh báo: Hôm nay là hạn trả thiết bị</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> đến hạn trả vào hôm nay (<strong>{order.EndDate:dd/MM/yyyy}</strong>) nhưng hệ thống ghi nhận bạn chưa hoàn trả thiết bị.</p><p>Vui lòng sắp xếp trả thiết bị trong ngày hôm nay để tránh phát sinh phí phạt trả muộn.</p>{feeTable}";
+        return SendAsync(user.Email, subject, html, cancellationToken);
+    }
+
+    public Task<bool> SendOverdueWarningAsync(ApplicationUser user, RentalOrder order, RentalPolicyOptions policy, int lateDays, CancellationToken cancellationToken = default)
+    {
+        var dailyFee = policy.CalculateDailyLateFee(order.Details);
+        var estimatedLateFee = Math.Max(1, lateDays) * dailyFee;
+        var subject = $"Cảnh báo quá hạn {lateDays} ngày · Đơn {order.OrderCode}";
+        var feeTable = BuildLateFeeTableHtml(order, policy);
+        var html = $"<h2 style=\"color:#b91c1c;\">Cảnh báo đơn thuê đã quá hạn {lateDays} ngày</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> có hạn trả là <strong>{order.EndDate:dd/MM/yyyy}</strong> và hiện đã quá hạn <strong>{lateDays} ngày</strong>.</p><p><strong>Tổng phí phạt trễ tạm tính đến hôm nay: {estimatedLateFee:N0}đ</strong> (tăng thêm {dailyFee:N0}đ cho mỗi ngày trả muộn tiếp theo).</p><p>Vui lòng hoàn trả thiết bị và phụ kiện tại cửa hàng ngay hoặc liên hệ cửa hàng để xử lý.</p>{feeTable}";
+        return SendAsync(user.Email, subject, html, cancellationToken);
+    }
+
+    private static string BuildLateFeeTableHtml(RentalOrder order, RentalPolicyOptions policy)
+    {
+        if (order.Details.Count == 0)
+        {
+            return $"<p>Mức phí phạt trễ hạn tối thiểu là <strong>{policy.LateFeePerProductPerDay:N0}đ/thiết bị/ngày</strong>.</p>";
+        }
+        var totalDailyFee = policy.CalculateDailyLateFee(order.Details);
+        var rows = new StringBuilder();
+        foreach (var detail in order.Details)
+        {
+            var productName = HtmlEncoder.Default.Encode(detail.Product?.Name ?? $"Thiết bị #{detail.ProductId}");
+            var dailyFee = policy.CalculateDailyLateFee(detail);
+            rows.Append($"<tr><td style=\"padding:6px 10px;border:1px solid #dbe4ea;\">{productName}</td><td style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:center;\">{detail.Quantity}</td><td style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:right;\">{detail.UnitPricePerDay:N0}đ</td><td style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:right;\"><strong>{dailyFee:N0}đ/ngày</strong></td></tr>");
+        }
+        return $"<p><strong>Bảng phí phạt trả muộn (150% giá thuê/ngày, tối thiểu {policy.LateFeePerProductPerDay:N0}đ/máy/ngày):</strong></p>"
+            + "<table style=\"border-collapse:collapse;width:100%;max-width:620px;margin:8px 0;font-size:14px;\">"
+            + "<thead><tr style=\"background:#f4f7fa;\"><th style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:left;\">Thiết bị</th><th style=\"padding:6px 10px;border:1px solid #dbe4ea;\">SL</th><th style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:right;\">Giá thuê/ngày</th><th style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:right;\">Phí phạt mỗi ngày</th></tr></thead>"
+            + $"<tbody>{rows}</tbody>"
+            + $"<tfoot><tr style=\"background:#fff7ed;\"><td colspan=\"3\" style=\"padding:6px 10px;border:1px solid #dbe4ea;\"><strong>Tổng phí phạt cho mỗi ngày trả muộn</strong></td><td style=\"padding:6px 10px;border:1px solid #dbe4ea;text-align:right;color:#b91c1c;\"><strong>{totalDailyFee:N0}đ/ngày</strong></td></tr></tfoot></table>"
+            + $"<p style=\"color:#475569;font-size:13px;\">Ví dụ lũy tiến: Trễ 1 ngày: <strong>{totalDailyFee:N0}đ</strong> · Trễ 2 ngày: <strong>{totalDailyFee * 2:N0}đ</strong> · Trễ 3 ngày: <strong>{totalDailyFee * 3:N0}đ</strong>.</p>";
     }
 
     public Task<bool> SendPasswordResetAsync(ApplicationUser user, string resetUrl, CancellationToken cancellationToken = default)
@@ -58,19 +105,21 @@ public sealed class EmailNotifyService
             return false;
         }
 
-        var message = new MimeMessage();
-        message.From.Add(new MailboxAddress(_options.FromName, _options.FromEmail));
-        message.To.Add(MailboxAddress.Parse(recipient));
-        message.Subject = subject;
-        var body = new BodyBuilder { HtmlBody = html };
-        if (attachment is { Length: > 0 } && !string.IsNullOrWhiteSpace(attachmentName))
-            body.Attachments.Add(attachmentName, attachment, ContentType.Parse("application/pdf"));
-        message.Body = body.ToMessageBody();
-
         try
         {
-            using var client = new SmtpClient();
-            var secureSocket = _options.UseSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.None;
+            var message = new MimeMessage();
+            message.From.Add(new MailboxAddress(_options.FromName, _options.FromEmail));
+            message.To.Add(MailboxAddress.Parse(recipient));
+            message.Subject = subject;
+            var body = new BodyBuilder { HtmlBody = html };
+            if (attachment is { Length: > 0 } && !string.IsNullOrWhiteSpace(attachmentName))
+                body.Attachments.Add(attachmentName, attachment, ContentType.Parse("application/pdf"));
+            message.Body = body.ToMessageBody();
+
+            using var client = new SmtpClient { Timeout = 15_000 };
+            var secureSocket = !_options.UseSsl
+                ? SecureSocketOptions.None
+                : _options.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
             await client.ConnectAsync(_options.Host, _options.Port, secureSocket, cancellationToken);
             if (!string.IsNullOrWhiteSpace(_options.UserName))
                 await client.AuthenticateAsync(_options.UserName, _options.Password, cancellationToken);

@@ -11,7 +11,6 @@
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/TechRental.Web.styles.css" asp-append-version="true" />
 </head>
 <body>
     <div class="announcement-bar"><span><i class="bi bi-stars"></i> Đồ nghề tốt cho những ý tưởng không giới hạn</span><a asp-controller="Catalog" asp-action="Index">Khám phá bộ sưu tập <i class="bi bi-arrow-right"></i></a></div>
@@ -30,7 +29,6 @@
                     @if (User.Identity?.IsAuthenticated == true)
                     {
                         <a class="nav-login" asp-controller="Auth" asp-action="Profile">@User.Identity.Name · Hồ sơ</a>
-                    @if (User.IsInRole("Customer")) { <a class="nav-login" asp-controller="Booking" asp-action="MyOrders">Đơn thuê của tôi</a> }
                         @if (User.IsInRole("Admin") || User.IsInRole("Staff")) { <a class="nav-login" asp-controller="AdminDashboard" asp-action="Index">Quản trị</a> }
                         <form asp-controller="Auth" asp-action="Logout" method="post"><button class="btn btn-cyan btn-nav" type="submit">Đăng xuất</button></form>
                     }
@@ -45,7 +43,6 @@
                 @if (User.Identity?.IsAuthenticated == true)
                 {
                     <a class="nav-login" asp-controller="Auth" asp-action="Profile">@User.Identity.Name</a>
-                    @if (User.IsInRole("Customer")) { <a class="btn btn-outline-cyan btn-nav" asp-controller="Booking" asp-action="MyOrders">Đơn thuê</a> }
                     @if (User.IsInRole("Admin") || User.IsInRole("Staff")) { <a class="btn btn-outline-cyan btn-nav" asp-controller="AdminDashboard" asp-action="Index">Quản trị</a> }
                     <form asp-controller="Auth" asp-action="Logout" method="post"><button class="nav-login nav-logout" type="submit">Đăng xuất</button></form>
                 }
@@ -64,8 +61,8 @@
     <footer class="site-footer" id="footer">
         <div class="container footer-main">
             <div class="footer-brand"><a class="brand-mark" asp-controller="Home" asp-action="Index"><span class="brand-symbol" aria-hidden="true">◉</span><span>tech<span>rental</span><small>GEAR FOR YOUR NEXT IDEA</small></span></a><p>Thuê thiết bị công nghệ chuyên nghiệp, để bạn tập trung vào điều mình muốn tạo ra.</p></div>
-            <div class="footer-column"><strong>Khám phá</strong><a asp-controller="Catalog" asp-action="Index">Tất cả thiết bị</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="máy ảnh">Máy ảnh &amp; ống kính</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="flycam">Flycam &amp; gimbal</a></div>
-            <div class="footer-column"><strong>Hỗ trợ</strong><a asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Hướng dẫn thuê</a><a asp-controller="Home" asp-action="DepositPolicy">Chính sách đặt cọc</a><a asp-controller="Home" asp-action="Faq">Câu hỏi thường gặp</a></div>
+            <div class="footer-column"><strong>Khám phá</strong><a asp-controller="Catalog" asp-action="Index">Tất cả thiết bị</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="máy ảnh">Máy ảnh</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="flycam">Flycam &amp; gimbal</a></div>
+            <div class="footer-column"><strong>Hỗ trợ</strong><a asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Hướng dẫn thuê</a><a asp-controller="Home" asp-action="DepositPolicy">Chính sách đặt cọc</a><a asp-controller="Home" asp-action="Faq">Câu hỏi thường gặp</a><a asp-controller="Home" asp-action="Privacy">Quyền riêng tư</a></div>
             <div class="footer-contact"><strong>Cần tư vấn chọn gear?</strong><p>Đội ngũ TechRental sẵn sàng giúp bạn chọn thiết bị phù hợp.</p><a href="mailto:hello@techrental.vn"><i class="bi bi-envelope"></i> hello@techrental.vn</a></div>
         </div>
         <div class="container footer-bottom"><span>© @TechRental.Web.Domain.VietnamClock.Now.Year TechRental. Thiết bị tốt, ý tưởng bay xa.</span><span><i class="bi bi-shield-lock"></i> Thanh toán và thông tin được bảo vệ</span></div>

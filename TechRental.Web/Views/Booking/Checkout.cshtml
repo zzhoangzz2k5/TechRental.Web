@@ -34,13 +34,18 @@
     const start = document.getElementById('StartDate'); const end = document.getElementById('EndDate');
     const coupon = document.getElementById('CouponCode'); const couponMessage = document.getElementById('couponMessage');
     const currency = value => new Intl.NumberFormat('vi-VN').format(value || 0) + 'đ';
+    const resetQuote = () => {
+        ['quoteDays', 'quoteSubtotal', 'quoteDiscount', 'quoteDeposit', 'quoteDue'].forEach(id => {
+            document.getElementById(id).textContent = '—';
+        });
+    };
     const updateQuote = async () => {
         if (!start.value || !end.value) return;
         const deposit = document.querySelector('input[name="DepositOption"]:checked')?.value || 'FullMoneyDeposit';
         const url = `/gio-hang/bao-gia?startDate=${encodeURIComponent(start.value)}&endDate=${encodeURIComponent(end.value)}&depositOption=${encodeURIComponent(deposit)}&couponCode=${encodeURIComponent(coupon.value)}`;
         try {
             const response = await fetch(url); const data = await response.json();
-            if (!response.ok) { couponMessage.textContent = data.message || 'Không tính được báo giá.'; couponMessage.className = 'coupon-message error'; return; }
+            if (!response.ok) { resetQuote(); couponMessage.textContent = data.message || 'Không tính được báo giá.'; couponMessage.className = 'coupon-message error'; return; }
             document.getElementById('quoteDays').textContent = `${data.rentalDays} ngày`;
             document.getElementById('quoteSubtotal').textContent = currency(data.rentalSubtotal);
             document.getElementById('quoteDiscount').textContent = `−${currency(data.tierDiscount + data.couponDiscount)}`;
@@ -49,7 +54,7 @@
             document.getElementById('quoteDue').textContent = currency(data.amountDueOnline);
             couponMessage.textContent = data.couponCode ? `Đã áp dụng mã ${data.couponCode}.` : (coupon.value ? 'Mã chưa được áp dụng cho đơn này.' : '');
             couponMessage.className = 'coupon-message ' + (data.couponCode ? 'success' : '');
-        } catch { couponMessage.textContent = 'Chưa thể tính báo giá. Vui lòng thử lại.'; couponMessage.className = 'coupon-message error'; }
+        } catch { resetQuote(); couponMessage.textContent = 'Chưa thể tính báo giá. Vui lòng thử lại.'; couponMessage.className = 'coupon-message error'; }
     };
     document.getElementById('applyCoupon').addEventListener('click', updateQuote);
     start.addEventListener('change', updateQuote); end.addEventListener('change', updateQuote); coupon.addEventListener('change', updateQuote);

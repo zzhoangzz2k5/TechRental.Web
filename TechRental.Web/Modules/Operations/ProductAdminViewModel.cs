@@ -11,7 +11,7 @@ public sealed class ProductAdminViewModel
     [Required] public string Specifications { get; set; } = string.Empty;
     public string? ImageUrl { get; set; }
     public IFormFile? ImageFile { get; set; }
-    [Range(0, 100000000)] public decimal RentalPricePerDay { get; set; }
+    [Range(1000, 100000000, ErrorMessage = "Giá thuê mỗi ngày tối thiểu 1.000đ.")] public decimal RentalPricePerDay { get; set; }
     [Range(0, 1000000000)] public decimal DepositAmount { get; set; }
     [Range(0, 10000)] public int TotalQuantity { get; set; }
     [Range(0, 10000)] public int MaintenanceQuantity { get; set; }

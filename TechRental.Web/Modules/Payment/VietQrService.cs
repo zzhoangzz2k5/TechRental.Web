@@ -16,16 +16,18 @@ public sealed class VietQrService
 
     public VietQrPaymentViewModel CreatePaymentCode(int orderId, string orderCode, decimal amount, int? paymentId = null)
     {
-        if (_options.BankBin.Length != 6 || _options.AccountNumber.Length is < 5 or > 19)
+        var bankBin = _options.BankBin.Trim();
+        var accountNumber = _options.AccountNumber.Trim();
+        if (bankBin.Length != 6 || !bankBin.All(char.IsAsciiDigit) || accountNumber.Length is < 5 or > 19 || !accountNumber.All(char.IsAsciiLetterOrDigit))
             throw new InvalidOperationException("Hãy cấu hình VietQr:BankBin và VietQr:AccountNumber trước khi tạo mã chuyển khoản.");
         if (amount <= 0) throw new InvalidOperationException("Số tiền VietQR phải lớn hơn 0.");
 
         var accountInfo = Tlv("00", "A000000727")
-            + Tlv("01", Tlv("00", _options.BankBin) + Tlv("01", _options.AccountNumber))
+            + Tlv("01", Tlv("00", bankBin) + Tlv("01", accountNumber))
             + Tlv("02", "QRIBFTTA");
         var memo = paymentId.HasValue ? $"{orderCode} GD {paymentId.Value}" : orderCode;
         var reference = NormalizeMessage(memo, 25);
-        var additionalData = Tlv("05", reference);
+        var additionalData = Tlv("08", reference);
         var name = NormalizeMessage(_options.AccountName, 25);
         var fields = Tlv("00", "01")
             + Tlv("01", "12")
@@ -64,7 +66,7 @@ public sealed class VietQrService
 
     private static string NormalizeMessage(string value, int maxLength)
     {
-        var decomposed = value.Normalize(NormalizationForm.FormD);
+        var decomposed = value.Replace('Đ', 'D').Replace('đ', 'd').Normalize(NormalizationForm.FormD);
         var builder = new StringBuilder(decomposed.Length);
         foreach (var character in decomposed)
         {

@@ -8,6 +8,8 @@
     <h1>Chọn thiết bị.<br /><span>Bắt đầu sáng tạo.</span></h1>
     <p>Thiết bị được kiểm tra kỹ, giá thuê minh bạch và có phụ kiện đi kèm.</p>
     <form class="catalog-search" method="get" asp-controller="Catalog" asp-action="Index">
+        @if (Model.SelectedCategoryId.HasValue) { <input type="hidden" name="categoryId" value="@Model.SelectedCategoryId.Value" /> }
+        @if (!string.IsNullOrWhiteSpace(Model.Sort) && Model.Sort != "name") { <input type="hidden" name="sort" value="@Model.Sort" /> }
         <i class="bi bi-search"></i>
         <input type="search" name="q" value="@Model.SearchText" placeholder="Tìm máy ảnh, ống kính, flycam..." aria-label="Tìm thiết bị" />
         <button class="btn btn-cyan" type="submit">Tìm thiết bị</button>
@@ -17,16 +19,28 @@
 <div class="catalog-layout">
     <aside class="catalog-sidebar">
         <h2>Danh mục</h2>
-        <a class="category-filter @(Model.SelectedCategoryId is null ? "active" : "")" asp-controller="Catalog" asp-action="Index">Tất cả thiết bị <span>@Model.TotalProductCount</span></a>
+        <a class="category-filter @(Model.SelectedCategoryId is null ? "active" : "")" asp-controller="Catalog" asp-action="Index" asp-route-q="@Model.SearchText" asp-route-sort="@Model.Sort">Tất cả thiết bị <span>@Model.TotalProductCount</span></a>
         @foreach (var category in Model.Categories)
         {
-            <a class="category-filter @(Model.SelectedCategoryId == category.Id ? "active" : "")" asp-controller="Catalog" asp-action="Index" asp-route-categoryId="@category.Id" asp-route-q="@Model.SearchText"><i class="bi @category.Icon"></i>@category.Name<span>@category.ProductCount</span></a>
+            <a class="category-filter @(Model.SelectedCategoryId == category.Id ? "active" : "")" asp-controller="Catalog" asp-action="Index" asp-route-categoryId="@category.Id" asp-route-q="@Model.SearchText" asp-route-sort="@Model.Sort"><i class="bi @category.Icon"></i>@category.Name<span>@category.ProductCount</span></a>
         }
         <div class="sidebar-note"><i class="bi bi-shield-check"></i><strong>Yên tâm thuê gear</strong><p>Mỗi thiết bị đều có checklist kiểm tra và phụ kiện bàn giao.</p></div>
     </aside>
 
     <section class="catalog-results">
-        <div class="catalog-results-heading"><div><div class="section-kicker">DÀNH CHO BẠN</div><h2>@(string.IsNullOrWhiteSpace(Model.SearchText) ? "Thiết bị sẵn sàng" : $"Kết quả cho “{Model.SearchText}”")</h2><p>@Model.FilteredProductCount thiết bị phù hợp</p></div><span class="sort-chip"><i class="bi bi-sliders"></i> Giá thuê rõ ràng</span></div>
+        <div class="catalog-results-heading">
+            <div><div class="section-kicker">DÀNH CHO BẠN</div><h2>@(string.IsNullOrWhiteSpace(Model.SearchText) ? "Thiết bị sẵn sàng" : $"Kết quả cho “{Model.SearchText}”")</h2><p>@Model.FilteredProductCount thiết bị phù hợp</p></div>
+            <form class="catalog-sort" method="get" asp-controller="Catalog" asp-action="Index">
+                @if (!string.IsNullOrWhiteSpace(Model.SearchText)) { <input type="hidden" name="q" value="@Model.SearchText" /> }
+                @if (Model.SelectedCategoryId.HasValue) { <input type="hidden" name="categoryId" value="@Model.SelectedCategoryId.Value" /> }
+                <select class="form-select form-select-sm sort-select" name="sort" aria-label="Sắp xếp thiết bị" onchange="this.form.submit()">
+                    <option value="name" selected="@(Model.Sort == "name")">Tên A → Z</option>
+                    <option value="price_asc" selected="@(Model.Sort == "price_asc")">Giá thuê thấp → cao</option>
+                    <option value="price_desc" selected="@(Model.Sort == "price_desc")">Giá thuê cao → thấp</option>
+                    <option value="rating" selected="@(Model.Sort == "rating")">Đánh giá cao nhất</option>
+                </select>
+            </form>
+        </div>
         @if (Model.Products.Count == 0)
         {
             <div class="empty-state"><i class="bi bi-search"></i><h3>Chưa tìm thấy thiết bị phù hợp</h3><p>Thử đổi từ khóa hoặc chọn danh mục khác.</p><a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Xem tất cả thiết bị</a></div>
@@ -42,12 +56,12 @@
             @if (Model.TotalPages > 1)
             {
                 <nav class="mt-4" aria-label="Phân trang danh mục"><ul class="pagination justify-content-center">
-                    <li class="page-item @(Model.CurrentPage <= 1 ? "disabled" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-page="@(Model.CurrentPage - 1)">Trước</a></li>
+                    <li class="page-item @(Model.CurrentPage <= 1 ? "disabled" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-sort="@Model.Sort" asp-route-page="@Math.Max(1, Model.CurrentPage - 1)" tabindex="@(Model.CurrentPage <= 1 ? "-1" : null)" aria-disabled="@(Model.CurrentPage <= 1 ? "true" : null)">Trước</a></li>
                     @for (var pageNumber = 1; pageNumber <= Model.TotalPages; pageNumber++)
                     {
-                        <li class="page-item @(pageNumber == Model.CurrentPage ? "active" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-page="@pageNumber">@pageNumber</a></li>
+                        <li class="page-item @(pageNumber == Model.CurrentPage ? "active" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-sort="@Model.Sort" asp-route-page="@pageNumber">@pageNumber</a></li>
                     }
-                    <li class="page-item @(Model.CurrentPage >= Model.TotalPages ? "disabled" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-page="@(Model.CurrentPage + 1)">Sau</a></li>
+                    <li class="page-item @(Model.CurrentPage >= Model.TotalPages ? "disabled" : "")"><a class="page-link" asp-route-q="@Model.SearchText" asp-route-categoryId="@Model.SelectedCategoryId" asp-route-sort="@Model.Sort" asp-route-page="@Math.Min(Model.TotalPages, Model.CurrentPage + 1)" tabindex="@(Model.CurrentPage >= Model.TotalPages ? "-1" : null)" aria-disabled="@(Model.CurrentPage >= Model.TotalPages ? "true" : null)">Sau</a></li>
                 </ul></nav>
             }
         }

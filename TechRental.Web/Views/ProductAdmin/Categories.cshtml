@@ -1,8 +1,6 @@
 @model IReadOnlyList<TechRental.Web.Domain.Entities.Category>
 @{ ViewData["Title"] = "Quản lý danh mục"; Layout = "_AdminLayout"; }
 <div class="admin-page-heading"><div><p class="eyebrow">KHO THIẾT BỊ</p><h1>Danh mục thiết bị</h1><p>Thêm hoặc đổi tên danh mục; sản phẩm đang liên kết sẽ được giữ nguyên.</p></div><a class="btn btn-outline-dark" asp-action="Index">← Sản phẩm</a></div>
-@if (TempData["Success"] is string success) { <div class="alert alert-success">@success</div> }
-@if (TempData["Error"] is string error) { <div class="alert alert-warning">@error</div> }
 <section class="admin-panel mb-4">
     <h2>Thêm danh mục</h2>
     <form asp-action="CreateCategory" method="post" class="row g-3 align-items-end">

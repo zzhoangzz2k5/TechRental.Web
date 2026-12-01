@@ -23,9 +23,9 @@ public sealed class CatalogController : Controller
     }
 
     [HttpGet("")]
-    public async Task<IActionResult> Index(string? q, int? categoryId, int page = 1, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> Index(string? q, int? categoryId, int page = 1, string? sort = null, CancellationToken cancellationToken = default)
     {
-        var model = await _productQueryService.SearchAsync(q, categoryId, page, cancellationToken);
+        var model = await _productQueryService.SearchAsync(q, categoryId, page, sort, cancellationToken);
         return View(model);
     }
 
@@ -33,7 +33,16 @@ public sealed class CatalogController : Controller
     public async Task<IActionResult> Details(int id, CancellationToken cancellationToken)
     {
         var model = await _productQueryService.GetDetailsAsync(id, cancellationToken);
-        return model is null ? NotFound() : View(model);
+        if (model is null) return NotFound();
+        if (User.Identity?.IsAuthenticated == true && User.IsInRole("Customer"))
+        {
+            var userId = _userManager.GetUserId(User);
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                (model.CanReview, model.HasReviewed) = await _reviewService.GetEligibilityAsync(userId, id, cancellationToken);
+            }
+        }
+        return View(model);
     }
 
     [HttpGet("availability")]
@@ -46,7 +55,11 @@ public sealed class CatalogController : Controller
     [Authorize(Roles = "Customer"), HttpPost("{id:int}/danh-gia"), ValidateAntiForgeryToken]
     public async Task<IActionResult> Review(int id, ReviewCreateViewModel model, CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid) return RedirectToAction(nameof(Details), new { id });
+        if (!ModelState.IsValid)
+        {
+            TempData["Error"] = "Vui lòng chọn số sao hợp lệ (1–5) và nhập nội dung tối đa 1200 ký tự.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var result = await _reviewService.AddAsync(user.Id, id, model, cancellationToken);

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Enums;
 using TechRental.Web.Domain;
@@ -35,21 +36,43 @@ public sealed class ReturnReminderBackgroundService : BackgroundService
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var emailService = scope.ServiceProvider.GetRequiredService<EmailNotifyService>();
-        var tomorrow = VietnamClock.Today.AddDays(1);
-        var dayAfterTomorrow = tomorrow.AddDays(1);
+        var policy = scope.ServiceProvider.GetRequiredService<IOptions<RentalPolicyOptions>>().Value;
+        var today = VietnamClock.Today;
+        var tomorrow = today.AddDays(1);
         var dueOrders = await db.RentalOrders
-            .Where(order => order.Status == OrderStatus.Renting && order.EndDate >= tomorrow && order.EndDate < dayAfterTomorrow && order.ReturnReminderSentAtUtc == null)
+            .Where(order => order.Status == OrderStatus.Renting && order.EndDate <= tomorrow)
             .Include(order => order.User)
+            .Include(order => order.Details).ThenInclude(detail => detail.Product)
             .ToListAsync(cancellationToken);
 
         foreach (var order in dueOrders)
         {
-            if (await emailService.SendReturnReminderAsync(order.User, order, cancellationToken))
+            var lastSentDate = order.ReturnReminderSentAtUtc.HasValue
+                ? VietnamClock.FromUtc(order.ReturnReminderSentAtUtc.Value).Date
+                : (DateTime?)null;
+            if (lastSentDate.HasValue && lastSentDate.Value >= today) continue;
+
+            var dueDate = order.EndDate.Date;
+            bool sent;
+            if (dueDate == tomorrow)
+            {
+                sent = await emailService.SendReturnReminderAsync(order.User, order, policy, cancellationToken);
+            }
+            else if (dueDate == today)
+            {
+                sent = await emailService.SendDueTodayWarningAsync(order.User, order, policy, cancellationToken);
+            }
+            else
+            {
+                var lateDays = (today - dueDate).Days;
+                sent = await emailService.SendOverdueWarningAsync(order.User, order, policy, lateDays, cancellationToken);
+            }
+
+            if (sent)
             {
                 order.ReturnReminderSentAtUtc = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
             }
         }
-        if (dueOrders.Any(order => order.ReturnReminderSentAtUtc.HasValue))
-            await db.SaveChangesAsync(cancellationToken);
     }
 }

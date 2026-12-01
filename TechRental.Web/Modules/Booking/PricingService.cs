@@ -41,6 +41,7 @@ public sealed class PricingService
                 {
                     couponDiscount = Math.Min(couponDiscount, coupon.MaximumDiscountAmount.Value);
                 }
+                couponDiscount = Math.Clamp(couponDiscount, 0m, afterTierDiscount);
             }
         }
 

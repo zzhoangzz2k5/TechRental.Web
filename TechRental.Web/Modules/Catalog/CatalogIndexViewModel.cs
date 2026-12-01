@@ -10,4 +10,5 @@ public sealed class CatalogIndexViewModel
     public int TotalPages { get; init; } = 1;
     public string? SearchText { get; init; }
     public int? SelectedCategoryId { get; init; }
+    public string Sort { get; init; } = "name";
 }

@@ -62,17 +62,29 @@ public sealed class DashboardService
             .ToListAsync(cancellationToken);
 
         var topProductRows = await _db.RentalOrderDetails.AsNoTracking()
-            .Where(detail => detail.RentalOrder.Status != OrderStatus.Cancelled)
-            .GroupBy(detail => detail.Product.Name)
-            .Select(group => new { Name = group.Key, RentedQuantity = group.Sum(detail => detail.Quantity) })
+            .Where(detail => detail.RentalOrder.Status != OrderStatus.Cancelled && detail.RentalOrder.Status != OrderStatus.Pending)
+            .GroupBy(detail => new { detail.ProductId, detail.Product.Name })
+            .Select(group => new { group.Key.Name, RentedQuantity = group.Sum(detail => detail.Quantity) })
             .OrderByDescending(row => row.RentedQuantity)
             .Take(5)
             .ToListAsync(cancellationToken);
 
         var transactions = await _db.PaymentTransactions.AsNoTracking()
             .Where(payment => payment.Status == PaymentStatus.Succeeded && payment.CompletedAtUtc >= monthStart)
-            .Select(payment => new { payment.Amount, payment.Type })
+            .Select(payment => new
+            {
+                payment.Amount,
+                payment.Type,
+                payment.RentalOrder.DepositAmount,
+                payment.RentalOrder.DepositOption
+            })
             .ToListAsync(cancellationToken);
+
+        var revenueThisMonth = transactions
+            .Where(payment => payment.Type != PaymentType.Refund)
+            .Sum(payment => payment.Type == PaymentType.RentalAndDeposit && payment.DepositOption == DepositOption.FullMoneyDeposit
+                ? Math.Max(0m, payment.Amount - payment.DepositAmount)
+                : payment.Amount);
 
         return new AdminDashboardViewModel
         {
@@ -80,7 +92,7 @@ public sealed class DashboardService
             PendingOrders = await _db.RentalOrders.CountAsync(order => order.Status == OrderStatus.Pending, cancellationToken),
             ActiveRentals = await _db.RentalOrders.CountAsync(order => order.Status == OrderStatus.Renting, cancellationToken),
             OverdueCount = overdue.Count,
-            RevenueThisMonth = transactions.Where(payment => payment.Type != PaymentType.Refund).Sum(payment => payment.Amount),
+            RevenueThisMonth = revenueThisMonth,
             RefundsThisMonth = transactions.Where(payment => payment.Type == PaymentType.Refund).Sum(payment => payment.Amount),
             TopProducts = topProductRows.Select(row => new DashboardProductViewModel { Name = row.Name, RentedQuantity = row.RentedQuantity }).ToList(),
             OverdueOrders = overdue,

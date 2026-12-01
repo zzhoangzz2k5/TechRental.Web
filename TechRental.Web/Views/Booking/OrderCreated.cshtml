@@ -1,9 +1,30 @@
 @model TechRental.Web.Domain.Entities.RentalOrder
-@{ ViewData["Title"] = "Đơn thuê đã tạo"; var initialPayment = Model.PaymentTransactions.FirstOrDefault(payment => payment.Type == TechRental.Web.Domain.Enums.PaymentType.RentalAndDeposit); }
-<section class="order-success container"><span class="success-icon"><i class="bi bi-check2"></i></span><div class="section-kicker">ĐÃ GHI NHẬN ĐƠN THUÊ</div><h1>Đơn @Model.OrderCode đã được tạo</h1><p>Đơn đang chờ xác nhận thanh toán. Cửa hàng sẽ kiểm tra lịch và gửi hướng dẫn tiếp theo.</p>
+@using TechRental.Web.Domain.Enums
+@{
+    ViewData["Title"] = $"Đơn {Model.OrderCode}";
+    var initialPayment = Model.PaymentTransactions
+        .Where(payment => payment.Type == PaymentType.RentalAndDeposit)
+        .OrderByDescending(payment => payment.Status == PaymentStatus.Succeeded)
+        .ThenByDescending(payment => payment.Id)
+        .FirstOrDefault();
+    var (kicker, heading, subtitle, icon) = Model.Status switch
+    {
+        OrderStatus.Confirmed => ("ĐƠN ĐÃ XÁC NHẬN", $"Đơn {Model.OrderCode} đã sẵn sàng bàn giao", "Cửa hàng đã xác nhận đơn thuê của bạn. Vui lòng mang giấy tờ cần thiết khi nhận thiết bị.", "bi-check2-circle"),
+        OrderStatus.Renting => ("ĐANG THUÊ THIẾT BỊ", $"Đơn {Model.OrderCode} đang trong thời gian thuê", "Bạn có thể theo dõi hạn trả và yêu cầu gia hạn trong trang Đơn của tôi.", "bi-camera"),
+        OrderStatus.Returned => ("ĐÃ TRẢ THIẾT BỊ", $"Đơn {Model.OrderCode} đã nhận trả · chờ quyết toán", "Cửa hàng đã nhận lại thiết bị và đang hoàn tất đối soát tiền cọc/phí phát sinh.", "bi-box-arrow-in-left"),
+        OrderStatus.Completed => ("ĐÃ HOÀN TẤT", $"Đơn {Model.OrderCode} đã hoàn tất", "Đơn thuê và toàn bộ khoản thanh toán/hoàn cọc đã được quyết toán xong.", "bi-check-all"),
+        OrderStatus.Cancelled => ("ĐƠN ĐÃ HỦY", $"Đơn {Model.OrderCode} đã bị hủy", "Lịch thiết bị đã được giải phóng. Nếu bạn đã thanh toán trước đó, cửa hàng sẽ xử lý hoàn tiền.", "bi-x-circle"),
+        _ => ("ĐÃ GHI NHẬN ĐƠN THUÊ", $"Đơn {Model.OrderCode} đã được tạo", "Đơn đang chờ xác nhận thanh toán. Cửa hàng sẽ kiểm tra lịch và gửi hướng dẫn tiếp theo.", "bi-check2")
+    };
+}
+<section class="order-success container"><span class="success-icon"><i class="bi @icon"></i></span><div class="section-kicker">@kicker</div><h1>@heading</h1><p>@subtitle</p>
     @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
     <div class="success-order-card"><div><span>Mã đơn</span><strong>@Model.OrderCode</strong></div><div><span>Khoảng thuê</span><strong>@Model.StartDate.ToString("dd/MM/yyyy") – @Model.EndDate.ToString("dd/MM/yyyy")</strong></div><div><span>Tiền thuê sau ưu đãi</span><strong>@Model.TotalAmount.ToString("N0")đ</strong></div><div><span>Thanh toán ban đầu</span><strong>@((initialPayment?.Amount ?? 0).ToString("N0"))đ</strong></div></div>
-    @if (initialPayment?.Status is TechRental.Web.Domain.Enums.PaymentStatus.Pending or TechRental.Web.Domain.Enums.PaymentStatus.Failed) { <a class="btn btn-cyan mb-3" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment.Id">Chọn / đổi phương thức thanh toán <i class="bi bi-arrow-right"></i></a> }
+    @if (Model.Details.Count > 0)
+    {
+        <div class="customer-rental-products mb-3">@foreach (var detail in Model.Details) { <div><span>@detail.Product.Name (@detail.RentalDays ngày)</span><strong>×@detail.Quantity · @detail.LineTotal.ToString("N0")đ</strong></div> }</div>
+    }
+    @if (Model.Status == OrderStatus.Pending && initialPayment?.Status is PaymentStatus.Pending or PaymentStatus.Failed) { <a class="btn btn-cyan mb-3" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment.Id">Chọn / đổi phương thức thanh toán <i class="bi bi-arrow-right"></i></a> }
     <div class="success-actions"><a class="btn btn-cyan" asp-action="MyOrders">Xem đơn của tôi <i class="bi bi-arrow-right"></i></a><a class="text-link" asp-controller="Catalog" asp-action="Index">Tiếp tục khám phá</a></div></section>
 
 

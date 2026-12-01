@@ -58,6 +58,19 @@ public sealed class OrderService
         var lines = _cartService.GetLines();
         if (lines.Count == 0) throw new InvalidOperationException("Giỏ thuê đang trống.");
 
+        var today = VietnamClock.Today;
+        var hasOverdueOrder = await _db.RentalOrders.AnyAsync(
+            order => order.UserId == userId && order.Status == OrderStatus.Renting && order.EndDate < today,
+            cancellationToken);
+        if (hasOverdueOrder)
+            throw new InvalidOperationException("Bạn đang có đơn thuê quá hạn chưa trả. Vui lòng hoàn trả thiết bị cho cửa hàng trước khi đặt đơn mới.");
+
+        var hasUnpaidPenalty = await _db.PaymentTransactions.AnyAsync(
+            payment => payment.RentalOrder.UserId == userId && payment.Type == PaymentType.Penalty && payment.Status == PaymentStatus.Pending,
+            cancellationToken);
+        if (hasUnpaidPenalty)
+            throw new InvalidOperationException("Bạn còn khoản phí phạt chưa thanh toán. Vui lòng tất toán tại cửa hàng trước khi đặt đơn mới.");
+
         await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var items = await LoadProductsAsync(lines, cancellationToken);
         foreach (var line in lines)

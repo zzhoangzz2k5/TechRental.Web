@@ -27,7 +27,7 @@ public sealed class RefundService
         if (order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RemainingBalance && payment.Status != PaymentStatus.Succeeded))
             throw new InvalidOperationException("Vui lòng thu đủ phần tiền thuê còn lại tại quầy trước khi bàn giao thiết bị.");
 
-        var supplied = checklist.ToDictionary(item => item.ChecklistId);
+        var supplied = BuildChecklistLookup(checklist);
         var expected = order.Details.SelectMany(detail => detail.AccessoryChecklists).ToList();
         if (supplied.Count != expected.Count || expected.Any(item => !supplied.ContainsKey(item.Id)))
             throw new InvalidOperationException("Vui lòng kiểm tra tất cả phụ kiện trong checklist bàn giao.");
@@ -57,29 +57,50 @@ public sealed class RefundService
         if (unpaidExtension is not null)
             throw new InvalidOperationException($"Đơn còn phí gia hạn {unpaidExtension.Amount:N0}đ chưa thanh toán. Hãy xác nhận thu khoản này trước khi nhận trả để không hoàn cọc nhầm.");
 
-        var supplied = checklist.ToDictionary(item => item.ChecklistId);
+        var supplied = BuildChecklistLookup(checklist);
         var expected = order.Details.SelectMany(detail => detail.AccessoryChecklists).ToList();
         if (supplied.Count != expected.Count || expected.Any(item => !supplied.ContainsKey(item.Id)))
             throw new InvalidOperationException("Vui lòng kiểm tra toàn bộ phụ kiện trước khi xác nhận trả.");
 
         decimal damageFee = 0;
-        foreach (var line in expected)
+        foreach (var detail in order.Details)
         {
-            var input = supplied[line.Id];
-            if (input.Quantity < 0 || input.Quantity > line.HandedOverQuantity)
-                throw new InvalidOperationException($"Số lượng trả của {line.AccessoryName} không hợp lệ.");
-            if (input.DamageFee < 0) throw new InvalidOperationException("Phí hư hỏng không thể âm.");
-            var missingQuantity = line.HandedOverQuantity - input.Quantity;
-            var missingFee = missingQuantity * _policy.DefaultDamageFee;
-            line.ReturnedQuantity = input.Quantity;
-            line.DamageFee = input.DamageFee + missingFee;
-            line.ReturnConditionNote = input.ConditionNote?.Trim();
-            damageFee += line.DamageFee;
+            foreach (var line in detail.AccessoryChecklists)
+            {
+                var input = supplied[line.Id];
+                if (input.Quantity < 0 || input.Quantity > line.HandedOverQuantity)
+                    throw new InvalidOperationException($"Số lượng trả của {line.AccessoryName} không hợp lệ.");
+                if (input.DamageFee < 0) throw new InvalidOperationException("Phí hư hỏng không thể âm.");
+                var conditionNote = input.ConditionNote?.Trim();
+                if (conditionNote is { Length: > 500 })
+                    throw new InvalidOperationException($"Ghi chú tình trạng của {line.AccessoryName} tối đa 500 ký tự.");
+                var missingQuantity = line.HandedOverQuantity - input.Quantity;
+                var lineFee = input.DamageFee > 0
+                    ? input.DamageFee
+                    : missingQuantity * _policy.DefaultDamageFee;
+                line.ReturnedQuantity = input.Quantity;
+                line.DamageFee = lineFee;
+                line.ReturnConditionNote = conditionNote;
+                damageFee += line.DamageFee;
+
+                if (line.AccessoryName.StartsWith("Thiết bị: ", StringComparison.Ordinal)
+                    && (missingQuantity > 0 || lineFee > 0))
+                {
+                    var affectedCount = missingQuantity > 0 ? missingQuantity : 1;
+                    detail.Product.MaintenanceQuantity = Math.Min(detail.Product.TotalQuantity, detail.Product.MaintenanceQuantity + affectedCount);
+                }
+            }
+        }
+
+        foreach (var pendingExtension in order.ExtensionRequests.Where(item => item.Status == ExtensionRequestStatus.Pending))
+        {
+            pendingExtension.Status = ExtensionRequestStatus.Rejected;
+            pendingExtension.StaffNote = "Tự động đóng do đơn đã nhận trả.";
+            pendingExtension.DecidedAtUtc = DateTime.UtcNow;
         }
 
         var today = VietnamClock.Today;
-        var lateDays = Math.Max(0, (today - order.EndDate.Date).Days);
-        var lateFee = lateDays * _policy.LateFeePerProductPerDay * order.Details.Sum(detail => detail.Quantity);
+        var (_, _, lateFee) = _policy.CalculateOverdue(order, today);
         var totalPenalty = lateFee + damageFee;
         var refundableDeposit = order.DepositAmount;
         var refundAmount = Math.Max(0, refundableDeposit - totalPenalty);
@@ -126,7 +147,7 @@ public sealed class RefundService
         return (lateFee, damageFee, refundAmount, extraPenalty);
     }
 
-    public async Task SettleAsync(int paymentTransactionId, CancellationToken cancellationToken = default)
+    public async Task SettleAsync(int paymentTransactionId, string? staffId = null, CancellationToken cancellationToken = default)
     {
         var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
             .SingleOrDefaultAsync(item => item.Id == paymentTransactionId, cancellationToken)
@@ -137,12 +158,13 @@ public sealed class RefundService
 
         payment.Status = PaymentStatus.Succeeded;
         payment.CompletedAtUtc = DateTime.UtcNow;
-        if (payment.Type == PaymentType.Refund)
-            payment.ProviderTransactionCode ??= $"MANUAL-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        var staffTag = string.IsNullOrWhiteSpace(staffId) ? string.Empty : $":{staffId}";
+        payment.ProviderTransactionCode ??= $"MANUAL{staffTag}:{DateTime.UtcNow:yyyyMMddHHmmss}";
 
         if (payment.RentalOrder.Status == OrderStatus.Returned)
         {
             var unsettled = await _db.PaymentTransactions.AnyAsync(item => item.RentalOrderId == payment.RentalOrderId
+                && item.Id != payment.Id
                 && (item.Type == PaymentType.Refund || item.Type == PaymentType.Penalty)
                 && item.Status == PaymentStatus.Pending, cancellationToken);
             if (!unsettled) payment.RentalOrder.Status = OrderStatus.Completed;
@@ -150,7 +172,7 @@ public sealed class RefundService
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task RecordDepositRefundAsync(int orderId, CancellationToken cancellationToken = default)
+    public async Task RecordDepositRefundAsync(int orderId, string? staffId = null, CancellationToken cancellationToken = default)
     {
         var order = await _db.RentalOrders.Include(item => item.PaymentTransactions)
             .SingleOrDefaultAsync(item => item.Id == orderId, cancellationToken)
@@ -178,16 +200,31 @@ public sealed class RefundService
 
         refund.Status = PaymentStatus.Succeeded;
         refund.CompletedAtUtc = DateTime.UtcNow;
-        refund.ProviderTransactionCode ??= $"MANUAL-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        var staffTag = string.IsNullOrWhiteSpace(staffId) ? string.Empty : $":{staffId}";
+        refund.ProviderTransactionCode ??= $"MANUAL{staffTag}:{DateTime.UtcNow:yyyyMMddHHmmss}";
         var unsettled = order.PaymentTransactions.Any(item => (item.Type == PaymentType.Refund || item.Type == PaymentType.Penalty)
             && item.Status == PaymentStatus.Pending && item.Id != refund.Id);
         if (!unsettled && order.Status == OrderStatus.Returned) order.Status = OrderStatus.Completed;
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    private static Dictionary<int, OrderChecklistInput> BuildChecklistLookup(IReadOnlyCollection<OrderChecklistInput> checklist)
+    {
+        var lookup = new Dictionary<int, OrderChecklistInput>(checklist.Count);
+        foreach (var item in checklist)
+        {
+            if (!lookup.TryAdd(item.ChecklistId, item))
+                throw new InvalidOperationException("Danh sách kiểm tra có mục bị trùng.");
+        }
+        return lookup;
+    }
+
     private async Task<RentalOrder> LoadOrderAsync(int orderId, CancellationToken cancellationToken) =>
-        await _db.RentalOrders.Include(order => order.Details).ThenInclude(detail => detail.AccessoryChecklists)
+        await _db.RentalOrders
+            .Include(order => order.Details).ThenInclude(detail => detail.AccessoryChecklists)
+            .Include(order => order.Details).ThenInclude(detail => detail.Product)
             .Include(order => order.PaymentTransactions)
+            .Include(order => order.ExtensionRequests)
             .SingleOrDefaultAsync(order => order.Id == orderId, cancellationToken)
         ?? throw new InvalidOperationException("Không tìm thấy đơn thuê.");
 }

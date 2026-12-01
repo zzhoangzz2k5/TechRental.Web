@@ -1,8 +1,12 @@
 @model IReadOnlyList<TechRental.Web.Domain.Entities.RentalOrder>
+@using Microsoft.Extensions.Options
 @using TechRental.Web.Domain.Enums
 @using TechRental.Web.Domain
+@using TechRental.Web.Modules.Operations
+@inject IOptions<RentalPolicyOptions> PolicyOptions
 @{
     ViewData["Title"] = "Đơn thuê của tôi";
+    var policy = PolicyOptions.Value;
     var activeOrders = Model.Where(order => order.Status == OrderStatus.Renting).ToList();
     var upcomingOrders = Model.Where(order => order.Status is OrderStatus.Pending or OrderStatus.Confirmed).ToList();
     var pastOrders = Model.Where(order => order.Status is OrderStatus.Returned or OrderStatus.Completed or OrderStatus.Cancelled).ToList();
@@ -33,13 +37,24 @@
                 @foreach (var order in activeOrders)
                 {
                     var pendingExtension = order.ExtensionRequests.FirstOrDefault(request => request.Status == ExtensionRequestStatus.Pending);
-                    var extensionPayments = order.PaymentTransactions.Where(payment => payment.Type == PaymentType.Extension && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed).OrderBy(payment => payment.CreatedAtUtc).ToList();
+                    var extensionPayments = order.PaymentTransactions
+                        .Where(payment => payment.Type == PaymentType.Extension && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed
+                            && !order.PaymentTransactions.Any(newer => newer.Type == PaymentType.Extension && newer.Id > payment.Id && newer.Amount == payment.Amount))
+                        .OrderBy(payment => payment.CreatedAtUtc)
+                        .ToList();
                     var daysUntilReturn = (order.EndDate.Date - VietnamClock.Today).Days;
+                    var (lateDays, dailyLateFee, estimatedLateFee) = policy.CalculateOverdue(order);
                     <article class="customer-rental-card active-rental-card">
                         <div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge status-renting">Đang thuê</span></div>
                         <div class="customer-rental-products">@foreach (var detail in order.Details) { <div><span>@detail.Product.Name</span><strong>×@detail.Quantity</strong></div> }</div>
-                        <div class="return-deadline @(daysUntilReturn < 0 ? "return-overdue" : daysUntilReturn <= 1 ? "return-soon" : "")"><i class="bi bi-calendar-check"></i><div><span>HẠN TRẢ THIẾT BỊ</span><strong>@order.EndDate.ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))</strong><small>@(daysUntilReturn < 0 ? $"Đã quá hạn {Math.Abs(daysUntilReturn)} ngày" : daysUntilReturn == 0 ? "Hạn trả hôm nay" : $"Còn {daysUntilReturn} ngày")</small></div></div>
-                        @if (pendingExtension is not null)
+                        <div class="return-deadline @(daysUntilReturn < 0 ? "return-overdue" : daysUntilReturn <= 1 ? "return-soon" : "")"><i class="bi bi-calendar-check"></i><div><span>HẠN TRẢ THIẾT BỊ</span><strong>@order.EndDate.ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))</strong><small>@(daysUntilReturn < 0 ? $"Đã quá hạn {lateDays} ngày · Phạt tạm tính {estimatedLateFee:N0}đ ({dailyLateFee:N0}đ/ngày)" : daysUntilReturn == 0 ? $"Hạn trả hôm nay · Phạt trả muộn {dailyLateFee:N0}đ/ngày" : $"Còn {daysUntilReturn} ngày")</small></div></div>
+                        @if (daysUntilReturn < 0)
+                        {
+                            <div class="alert alert-danger py-2 px-3 small mb-2">
+                                Đơn đã quá hạn <strong>@lateDays ngày</strong>. Không thể tự gia hạn và bạn tạm thời chưa thể đặt đơn mới. Vui lòng hoàn trả thiết bị ngay để tránh phát sinh thêm <strong>@dailyLateFee.ToString("N0")đ/ngày</strong>.
+                            </div>
+                        }
+                        else if (pendingExtension is not null)
                         {
                             <div class="extension-pending"><i class="bi bi-hourglass-split"></i> Đã gửi yêu cầu gia hạn đến @pendingExtension.RequestedEndDate.ToString("dd/MM/yyyy"). Cửa hàng đang duyệt; Admin/nhân viên xem yêu cầu trong mục “Yêu cầu gia hạn”.</div>
                         }

@@ -5,6 +5,8 @@
     <div class="section-kicker">THANH TOÁN KHOẢN GIA HẠN</div>
     <h1>Chọn phương thức thanh toán</h1>
     <p>Đơn <strong>@Model.Payment.RentalOrder.OrderCode</strong> · hạn trả mới <strong>@Model.Payment.RentalOrder.EndDate.ToString("dd/MM/yyyy")</strong></p>
+    @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning mt-3">@paymentError</div> }
+    @if (TempData["Error"] is string error) { <div class="alert alert-warning mt-3">@error</div> }
     <div class="payment-card extension-payment-card">
         <div><span class="section-kicker">PHÍ GIA HẠN</span><h2>@Model.Payment.Amount.ToString("N0")₫</h2><p>Khoản thanh toán sẽ được gắn riêng với lần gia hạn này.</p></div>
         <div class="extension-payment-options">

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
+using TechRental.Web.Domain;
 using TechRental.Web.Domain.Entities;
 
 namespace TechRental.Web.Modules.Operations;
@@ -24,8 +25,8 @@ public sealed class CouponAdminController : Controller
         {
             Id = coupon.Id, Code = coupon.Code, Description = coupon.Description,
             DiscountPercent = coupon.DiscountPercent, MaximumDiscountAmount = coupon.MaximumDiscountAmount,
-            MinimumOrderAmount = coupon.MinimumOrderAmount, StartsAt = coupon.StartsAtUtc.Date,
-            EndsAt = coupon.EndsAtUtc.Date
+            MinimumOrderAmount = coupon.MinimumOrderAmount, StartsAt = VietnamClock.FromUtc(coupon.StartsAtUtc).Date,
+            EndsAt = VietnamClock.FromUtc(coupon.EndsAtUtc).Date
         };
         return await RenderIndexAsync(input, cancellationToken);
     }
@@ -38,12 +39,28 @@ public sealed class CouponAdminController : Controller
         if (code.Length > 0 && await _db.Coupons.AnyAsync(item => item.Code == code, cancellationToken)) ModelState.AddModelError(nameof(input.Code), "Mã này đã tồn tại.");
         if (!ModelState.IsValid)
         {
-            ViewData["Input"] = input;
-            ViewData["Errors"] = ModelState.Values.SelectMany(value => value.Errors).Select(error => error.ErrorMessage).ToArray();
             return await RenderIndexAsync(input, cancellationToken);
         }
-        _db.Coupons.Add(new Coupon { Code = code, Description = input.Description.Trim(), DiscountPercent = input.DiscountPercent, MaximumDiscountAmount = input.MaximumDiscountAmount, MinimumOrderAmount = input.MinimumOrderAmount, StartsAtUtc = DateTime.SpecifyKind(input.StartsAt.Date, DateTimeKind.Utc), EndsAtUtc = DateTime.SpecifyKind(input.EndsAt.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc), IsActive = true });
-        await _db.SaveChangesAsync(cancellationToken);
+        _db.Coupons.Add(new Coupon
+        {
+            Code = code,
+            Description = input.Description.Trim(),
+            DiscountPercent = input.DiscountPercent,
+            MaximumDiscountAmount = input.MaximumDiscountAmount,
+            MinimumOrderAmount = input.MinimumOrderAmount,
+            StartsAtUtc = VietnamClock.ToUtc(input.StartsAt.Date),
+            EndsAtUtc = VietnamClock.ToUtc(input.EndsAt.Date.AddDays(1)).AddTicks(-1),
+            IsActive = true
+        });
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            ModelState.AddModelError(nameof(input.Code), "Mã giảm giá đã tồn tại hoặc dữ liệu không hợp lệ.");
+            return await RenderIndexAsync(input, cancellationToken);
+        }
         TempData["Success"] = "Đã tạo mã giảm giá.";
         return RedirectToAction(nameof(Index));
     }
@@ -56,6 +73,9 @@ public sealed class CouponAdminController : Controller
         if (input.EndsAt.Date < input.StartsAt.Date) ModelState.AddModelError(nameof(input.EndsAt), "Ngày hết hạn phải sau ngày bắt đầu.");
         var code = input.Code?.Trim().ToUpperInvariant() ?? string.Empty;
         if (code.Length > 0 && await _db.Coupons.AnyAsync(item => item.Id != id && item.Code == code, cancellationToken)) ModelState.AddModelError(nameof(input.Code), "Mã này đã tồn tại.");
+        var isUsed = await _db.RentalOrders.AnyAsync(order => order.CouponId == id, cancellationToken);
+        if (isUsed && (!string.Equals(coupon.Code, code, StringComparison.Ordinal) || coupon.DiscountPercent != input.DiscountPercent))
+            ModelState.AddModelError(string.Empty, "Mã đã từng áp dụng cho đơn thuê nên không thể đổi mã code hoặc phần trăm giảm.");
         if (!ModelState.IsValid)
         {
             input.Id = id;
@@ -66,9 +86,18 @@ public sealed class CouponAdminController : Controller
         coupon.DiscountPercent = input.DiscountPercent;
         coupon.MaximumDiscountAmount = input.MaximumDiscountAmount;
         coupon.MinimumOrderAmount = input.MinimumOrderAmount;
-        coupon.StartsAtUtc = DateTime.SpecifyKind(input.StartsAt.Date, DateTimeKind.Utc);
-        coupon.EndsAtUtc = DateTime.SpecifyKind(input.EndsAt.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
-        await _db.SaveChangesAsync(cancellationToken);
+        coupon.StartsAtUtc = VietnamClock.ToUtc(input.StartsAt.Date);
+        coupon.EndsAtUtc = VietnamClock.ToUtc(input.EndsAt.Date.AddDays(1)).AddTicks(-1);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            ModelState.AddModelError(nameof(input.Code), "Không thể cập nhật mã giảm giá do trùng dữ liệu.");
+            input.Id = id;
+            return await RenderIndexAsync(input, cancellationToken);
+        }
         TempData["Success"] = "Đã cập nhật mã giảm giá.";
         return RedirectToAction(nameof(Index));
     }

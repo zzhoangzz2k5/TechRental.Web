@@ -34,27 +34,43 @@ public sealed class MomoService
         EnsureConfigured();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == userId && p.Method == PaymentMethod.MoMo && p.Status == PaymentStatus.Pending, cancellationToken)
-            ?? throw new InvalidOperationException("Không tìm thấy khoản gia hạn MoMo đang chờ.");
+            ?? throw new InvalidOperationException("Không tìm thấy khoản thanh toán MoMo đang chờ.");
         if (payment.Amount < 1000 || payment.Amount > 50_000_000) throw new InvalidOperationException("MoMo chỉ hỗ trợ giao dịch từ 1.000 đến 50.000.000đ.");
 
-        payment.MerchantReference ??= $"TR{payment.Id:D10}{Guid.NewGuid():N}"[..40];
+        var orderReference = $"TR{payment.Id:D10}{Guid.NewGuid():N}"[..40];
         var requestId = $"R{payment.Id:D8}{Guid.NewGuid():N}"[..40];
         var amount = decimal.ToInt64(decimal.Round(payment.Amount, 0, MidpointRounding.AwayFromZero));
         const string requestType = "captureWallet";
         const string extraData = "";
-        var orderInfo = $"TechRental gia han {payment.RentalOrder.OrderCode}";
-        var raw = $"accessKey={_options.AccessKey}&amount={amount.ToString(CultureInfo.InvariantCulture)}&extraData={extraData}&ipnUrl={ipnUrl}&orderId={payment.MerchantReference}&orderInfo={orderInfo}&partnerCode={_options.PartnerCode}&redirectUrl={returnUrl}&requestId={requestId}&requestType={requestType}";
+        var orderInfo = payment.Type == PaymentType.Extension
+            ? $"TechRental gia han {payment.RentalOrder.OrderCode}"
+            : $"TechRental thanh toan {payment.RentalOrder.OrderCode}";
+        var raw = $"accessKey={_options.AccessKey}&amount={amount.ToString(CultureInfo.InvariantCulture)}&extraData={extraData}&ipnUrl={ipnUrl}&orderId={orderReference}&orderInfo={orderInfo}&partnerCode={_options.PartnerCode}&redirectUrl={returnUrl}&requestId={requestId}&requestType={requestType}";
         var payload = new MomoCreateRequest
         {
-            PartnerCode = _options.PartnerCode, RequestId = requestId, OrderId = payment.MerchantReference,
+            PartnerCode = _options.PartnerCode, RequestId = requestId, OrderId = orderReference,
             Amount = amount, OrderInfo = orderInfo, RedirectUrl = returnUrl, IpnUrl = ipnUrl,
             RequestType = requestType, ExtraData = extraData, Lang = "vi", Signature = Sign(raw)
         };
+        MomoCreateResponse? result;
+        string? reasonPhrase;
+        bool isSuccessStatusCode;
+        try
+        {
+            using var response = await _http.PostAsJsonAsync(_options.ApiUrl, payload, cancellationToken);
+            isSuccessStatusCode = response.IsSuccessStatusCode;
+            reasonPhrase = response.ReasonPhrase;
+            result = await response.Content.ReadFromJsonAsync<MomoCreateResponse>(cancellationToken: cancellationToken);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException($"Không kết nối được cổng MoMo: {exception.Message}");
+        }
+        if (!isSuccessStatusCode || result is null || result.ResultCode != 0 || string.IsNullOrWhiteSpace(result.PayUrl))
+            throw new InvalidOperationException($"Không tạo được liên kết MoMo: {result?.Message ?? reasonPhrase ?? "lỗi kết nối"}.");
+
+        payment.MerchantReference = orderReference;
         await _db.SaveChangesAsync(cancellationToken);
-        using var response = await _http.PostAsJsonAsync(_options.ApiUrl, payload, cancellationToken);
-        var result = await response.Content.ReadFromJsonAsync<MomoCreateResponse>(cancellationToken: cancellationToken);
-        if (!response.IsSuccessStatusCode || result is null || result.ResultCode != 0 || string.IsNullOrWhiteSpace(result.PayUrl))
-            throw new InvalidOperationException($"Không tạo được liên kết MoMo: {result?.Message ?? response.ReasonPhrase ?? "lỗi kết nối"}.");
         return result.PayUrl;
     }
 
@@ -85,7 +101,7 @@ public sealed class MomoService
     }
 
     private string Sign(string data) => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(_options.SecretKey), Encoding.UTF8.GetBytes(data))).ToLowerInvariant();
-    private static bool FixedTimeEquals(string left, string right) => left.Length == right.Length && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
+    private static bool FixedTimeEquals(string? left, string? right) => left is not null && right is not null && left.Length == right.Length && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
 
     private sealed class MomoCreateRequest
     {

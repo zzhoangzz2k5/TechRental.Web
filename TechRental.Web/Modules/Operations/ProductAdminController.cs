@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
+using TechRental.Web.Domain;
 using TechRental.Web.Domain.Entities;
+using TechRental.Web.Domain.Enums;
 using TechRental.Web.Modules.Catalog;
 
 namespace TechRental.Web.Modules.Operations;
@@ -40,9 +42,16 @@ public sealed class ProductAdminController : Controller
             TempData["Error"] = "Danh mục này đã tồn tại.";
         else
         {
-            _db.Categories.Add(new Category { Name = normalized, Description = description?.Trim() });
-            await _db.SaveChangesAsync(cancellationToken);
-            TempData["Success"] = "Đã thêm danh mục thiết bị.";
+            try
+            {
+                _db.Categories.Add(new Category { Name = normalized, Description = description?.Trim() });
+                await _db.SaveChangesAsync(cancellationToken);
+                TempData["Success"] = "Đã thêm danh mục thiết bị.";
+            }
+            catch (DbUpdateException)
+            {
+                TempData["Error"] = "Danh mục này đã tồn tại.";
+            }
         }
         return RedirectToAction(nameof(Categories));
     }
@@ -59,10 +68,17 @@ public sealed class ProductAdminController : Controller
             TempData["Error"] = "Tên danh mục này đã được sử dụng.";
         else
         {
-            category.Name = normalized;
-            category.Description = description?.Trim();
-            await _db.SaveChangesAsync(cancellationToken);
-            TempData["Success"] = "Đã cập nhật danh mục. Sản phẩm liên kết được giữ nguyên.";
+            try
+            {
+                category.Name = normalized;
+                category.Description = description?.Trim();
+                await _db.SaveChangesAsync(cancellationToken);
+                TempData["Success"] = "Đã cập nhật danh mục. Sản phẩm liên kết được giữ nguyên.";
+            }
+            catch (DbUpdateException)
+            {
+                TempData["Error"] = "Không thể cập nhật danh mục do trùng tên.";
+            }
         }
         return RedirectToAction(nameof(Categories));
     }
@@ -75,9 +91,16 @@ public sealed class ProductAdminController : Controller
         if (category.Products.Count != 0) TempData["Error"] = "Không thể xóa danh mục đang có sản phẩm. Hãy chuyển sản phẩm sang danh mục khác trước.";
         else
         {
-            _db.Categories.Remove(category);
-            await _db.SaveChangesAsync(cancellationToken);
-            TempData["Success"] = "Đã xóa danh mục trống.";
+            try
+            {
+                _db.Categories.Remove(category);
+                await _db.SaveChangesAsync(cancellationToken);
+                TempData["Success"] = "Đã xóa danh mục trống.";
+            }
+            catch (DbUpdateException)
+            {
+                TempData["Error"] = "Không thể xóa danh mục đang được sử dụng.";
+            }
         }
         return RedirectToAction(nameof(Categories));
     }
@@ -115,7 +138,7 @@ public sealed class ProductAdminController : Controller
         var product = await _db.Products.Include(x => x.Category).Include(x => x.Accessories).SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (product is null) return NotFound();
         await LoadCategoriesAsync(cancellationToken, product.CategoryId);
-        return View(new ProductAdminViewModel { Id = id, Name = product.Name, Model = product.Model, Description = product.Description, Specifications = product.Specifications, ImageUrl = ProductImageResolver.Resolve(product), RentalPricePerDay = product.RentalPricePerDay, DepositAmount = product.DepositAmount, TotalQuantity = product.TotalQuantity, MaintenanceQuantity = product.MaintenanceQuantity, CategoryId = product.CategoryId, IsActive = product.IsActive, Accessories = product.Accessories.Select(a => a.Name).ToList(), AccessoriesText = string.Join(Environment.NewLine, product.Accessories.Select(a => $"{a.Name} | {a.Quantity}")) });
+        return View(new ProductAdminViewModel { Id = id, Name = product.Name, Model = product.Model, Description = product.Description, Specifications = product.Specifications, ImageUrl = product.ImageUrl, RentalPricePerDay = product.RentalPricePerDay, DepositAmount = product.DepositAmount, TotalQuantity = product.TotalQuantity, MaintenanceQuantity = product.MaintenanceQuantity, CategoryId = product.CategoryId, IsActive = product.IsActive, Accessories = product.Accessories.Select(a => a.Name).ToList(), AccessoriesText = string.Join(Environment.NewLine, product.Accessories.Select(a => $"{a.Name} | {a.Quantity}")) });
     }
 
     [HttpPost("{id:int}/sua"), ValidateAntiForgeryToken]
@@ -125,6 +148,9 @@ public sealed class ProductAdminController : Controller
         if (input.MaintenanceQuantity > input.TotalQuantity) ModelState.AddModelError(nameof(input.MaintenanceQuantity), "Số lượng bảo trì không vượt tổng số thiết bị.");
         var product = await _db.Products.Include(x => x.Accessories).SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (product is null) return NotFound();
+        var peakReserved = await GetPeakReservedAsync(id, cancellationToken);
+        if (input.TotalQuantity - input.MaintenanceQuantity < peakReserved)
+            ModelState.AddModelError(nameof(input.TotalQuantity), $"Hiện có {peakReserved} thiết bị đang được đặt hoặc đang thuê; số lượng sẵn sàng không thể nhỏ hơn {peakReserved}.");
         var category = await _db.Categories.SingleOrDefaultAsync(item => item.Id == input.CategoryId, cancellationToken);
         var accessories = ParseAccessories(input.AccessoriesText);
         if (accessories.Error is not null) ModelState.AddModelError(nameof(input.AccessoriesText), accessories.Error);
@@ -169,10 +195,42 @@ public sealed class ProductAdminController : Controller
             if (separator >= 0 && (!int.TryParse(rawLine[(separator + 1)..].Trim(), out quantity) || quantity < 1 || quantity > 10000))
                 return (items, $"Số lượng phụ kiện không hợp lệ trong dòng: {rawLine}");
             if (string.IsNullOrWhiteSpace(name)) return (items, "Tên phụ kiện không được để trống.");
+            if (name.Length > 150) return (items, $"Tên phụ kiện '{name[..30]}...' vượt quá 150 ký tự.");
             if (!names.Add(name)) return (items, $"Phụ kiện '{name}' bị lặp. Hãy gộp số lượng trên một dòng.");
             items.Add(new ProductAccessory { Name = name, Quantity = quantity });
         }
         return (items, null);
+    }
+
+    private async Task<int> GetPeakReservedAsync(int productId, CancellationToken cancellationToken)
+    {
+        var today = VietnamClock.Today;
+        OrderStatus[] blockingStatuses = [OrderStatus.Pending, OrderStatus.Confirmed, OrderStatus.Renting];
+        var reservations = await _db.RentalOrderDetails.AsNoTracking()
+            .Where(detail => detail.ProductId == productId
+                && blockingStatuses.Contains(detail.RentalOrder.Status)
+                && (detail.RentalOrder.EndDate >= today || detail.RentalOrder.Status == OrderStatus.Renting))
+            .Select(detail => new
+            {
+                detail.RentalOrder.StartDate,
+                detail.RentalOrder.EndDate,
+                detail.RentalOrder.Status,
+                detail.Quantity
+            })
+            .ToListAsync(cancellationToken);
+
+        var peak = 0;
+        var points = reservations
+            .Select(r => (Start: r.StartDate.Date < today ? today : r.StartDate.Date,
+                          End: r.Status == OrderStatus.Renting && r.EndDate.Date < today ? today : r.EndDate.Date,
+                          r.Quantity))
+            .ToList();
+        foreach (var point in points)
+        {
+            var concurrent = points.Where(other => other.Start <= point.Start && other.End >= point.Start).Sum(other => other.Quantity);
+            if (concurrent > peak) peak = concurrent;
+        }
+        return peak;
     }
 
     private void ValidateImageInput(ProductAdminViewModel input)
@@ -185,12 +243,14 @@ public sealed class ProductAdminController : Controller
         if (input.ImageFile is { Length: > 0 } file)
         {
             var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-            if (extension is not (".jpg" or ".jpeg" or ".png" or ".webp"))
-                ModelState.AddModelError(nameof(input.ImageFile), "Chỉ nhận ảnh JPG, PNG hoặc WebP.");
+            if (extension is not (".jpg" or ".jpeg" or ".png" or ".webp") || !IsSupportedImageSignature(file, extension))
+                ModelState.AddModelError(nameof(input.ImageFile), "Chỉ nhận ảnh JPG, PNG hoặc WebP hợp lệ.");
         }
         if (!string.IsNullOrWhiteSpace(input.ImageUrl))
         {
-            if (input.ImageUrl.StartsWith('/'))
+            if (input.ImageUrl.StartsWith("//", StringComparison.Ordinal))
+                ModelState.AddModelError(nameof(input.ImageUrl), "Đường dẫn ảnh không hợp lệ.");
+            else if (input.ImageUrl.StartsWith('/'))
             {
                 if (input.ImageUrl.Contains("..", StringComparison.Ordinal))
                     ModelState.AddModelError(nameof(input.ImageUrl), "Đường dẫn ảnh không hợp lệ.");
@@ -205,6 +265,22 @@ public sealed class ProductAdminController : Controller
             else
                 input.ImageUrl = "/" + input.ImageUrl;
         }
+    }
+
+    private static bool IsSupportedImageSignature(IFormFile file, string extension)
+    {
+        Span<byte> header = stackalloc byte[12];
+        using var stream = file.OpenReadStream();
+        var read = stream.Read(header);
+        return extension switch
+        {
+            ".jpg" or ".jpeg" => read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            ".png" => read >= 8 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A,
+            ".webp" => read >= 12 && header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F'
+                && header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P',
+            _ => false
+        };
     }
 
     private async Task<string> SaveImageAsync(IFormFile file, CancellationToken cancellationToken)

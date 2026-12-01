@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
+using TechRental.Web.Domain;
 using TechRental.Web.Domain.Entities;
 using TechRental.Web.Domain.Enums;
 
@@ -14,12 +15,20 @@ public sealed class OrderProcessService
         _db = db;
     }
 
-    public async Task<PagedViewModel<RentalOrder>> GetOrdersAsync(OrderStatus? status, int page = 1, CancellationToken cancellationToken = default, string? searchText = null)
+    public async Task<PagedViewModel<RentalOrder>> GetOrdersAsync(OrderStatus? status, int page = 1, CancellationToken cancellationToken = default, string? searchText = null, bool overdueOnly = false)
     {
         page = Math.Max(1, page);
         const int pageSize = 20;
         var query = _db.RentalOrders.AsNoTracking().Include(order => order.User).Include(order => order.Details).ThenInclude(detail => detail.Product).AsQueryable();
-        if (status.HasValue) query = query.Where(order => order.Status == status.Value);
+        if (overdueOnly)
+        {
+            var today = VietnamClock.Today;
+            query = query.Where(order => order.Status == OrderStatus.Renting && order.EndDate < today);
+        }
+        else if (status.HasValue)
+        {
+            query = query.Where(order => order.Status == status.Value);
+        }
         var search = searchText?.Trim();
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -48,6 +57,7 @@ public sealed class OrderProcessService
             .SingleOrDefaultAsync(item => item.Id == orderId, cancellationToken)
             ?? throw new InvalidOperationException("Không tìm thấy đơn thuê.");
         if (order.Status != OrderStatus.Pending) throw new InvalidOperationException("Đơn không còn ở trạng thái chờ xác nhận.");
+        if (order.EndDate.Date < VietnamClock.Today) throw new InvalidOperationException("Đơn thuê đã quá ngày trả; không thể xác nhận.");
         if (!order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
             throw new InvalidOperationException("Ghi nhận khoản thanh toán ban đầu trước khi xác nhận đơn.");
         order.Status = OrderStatus.Confirmed;
