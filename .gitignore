@@ -1,0 +1,23 @@
+# Build outputs & IDE files
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+
+# Local archives & unused backups
+*.zip
+_archive_unused_projects/
+
+# Local secrets / overrides
+appsettings.Development.local.json
+appsettings.Local.json
+*.secrets.json
+
+# OS / temporary files
+Thumbs.db
+.DS_Store
+*.log

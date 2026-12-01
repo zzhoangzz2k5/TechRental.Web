@@ -1,0 +1,80 @@
+@model TechRental.Web.Modules.Catalog.ProductDetailViewModel
+@{ ViewData["Title"] = Model.Product.Name; }
+
+<div class="product-detail-page container">
+    <nav class="breadcrumb-line"><a asp-controller="Home" asp-action="Index">Trang chủ</a><i class="bi bi-chevron-right"></i><a asp-controller="Catalog" asp-action="Index">Thiết bị</a><i class="bi bi-chevron-right"></i><span>@Model.Product.Name</span></nav>
+    <section class="product-detail-grid">
+        <div class="detail-image-wrap"><img src="@Model.Product.ImageUrl" alt="@Model.Product.Name" onerror="this.onerror=null;this.src='/images/gear-placeholder.svg';" /><span class="detail-category">@Model.Product.CategoryName</span></div>
+        <div class="detail-copy"><div class="section-kicker">@Model.Product.CategoryName · @Model.Product.Model</div><h1>@Model.Product.Name</h1>
+            <div class="detail-rating"><span class="rating-stars"><i class="bi bi-star-fill"></i></span><strong>@(Model.Product.ReviewCount > 0 ? Model.Product.Rating.ToString("0.0") : "Mới")</strong><span>@Model.Product.ReviewCount đánh giá</span></div>
+            <p class="detail-description">@Model.Description</p>
+            <div class="detail-price"><strong>@Model.Product.RentalPricePerDay.ToString("N0")<small>đ</small></strong><span>/ ngày</span><span class="detail-deposit">Cọc tiền: @Model.Product.DepositAmount.ToString("N0")đ</span></div>
+            <div class="detail-specs"><h2>Thông số chính</h2><p>@Model.Specifications</p></div>
+            <div class="detail-availability-note"><i class="bi bi-check-circle-fill"></i> @Model.AvailableNow thiết bị có thể đặt ngay (trước khi kiểm tra lịch)</div>
+            @if (!User.IsInRole("Admin") && !User.IsInRole("Staff"))
+            {
+            <form class="detail-booking" id="availabilityForm" method="post" asp-controller="Booking" asp-action="AddToCart">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="productId" value="@Model.Product.Id" />
+                <div class="detail-date-grid"><label>Ngày nhận<input type="date" id="startDate" name="startDate" required /></label><label>Ngày trả<input type="date" id="endDate" name="endDate" required /></label><label>Số lượng<input type="number" name="quantity" id="quantity" value="1" min="1" max="10" required /></label></div>
+                <div class="availability-result" id="availabilityResult" aria-live="polite">Chọn ngày nhận và ngày trả để kiểm tra lịch.</div>
+                <button class="btn btn-cyan w-100" type="submit">Thêm vào giỏ thuê <i class="bi bi-bag-plus"></i></button>
+            </form>
+            }
+            else
+            {
+                <div class="alert alert-info">Tài khoản nội bộ không sử dụng chức năng đặt thuê.</div>
+            }
+        </div>
+    </section>
+    <section class="detail-lower-grid">
+        <div class="detail-panel"><div class="detail-panel-heading"><div class="section-kicker">ĐI KÈM THEO MÁY</div><h2>Phụ kiện bàn giao</h2></div>
+            @if (Model.Accessories.Count == 0) { <p class="muted-copy">Liên hệ cửa hàng để xác nhận phụ kiện đi kèm.</p> }
+            else { <ul class="accessory-list">@foreach (var accessory in Model.Accessories) { <li><i class="bi bi-check2-circle"></i><span><strong>@accessory.Name</strong><small>@(string.IsNullOrWhiteSpace(accessory.Description) ? "Phụ kiện tiêu chuẩn" : accessory.Description)</small></span><em>×@accessory.Quantity</em></li> }</ul> }
+        </div>
+        <div class="detail-panel"><div class="detail-panel-heading"><div class="section-kicker">TRẢI NGHIỆM THUÊ</div><h2>Khách hàng đánh giá</h2></div>
+            @if (TempData["Success"] is string success) { <div class="alert alert-success py-2 small">@success</div> }
+            @if (TempData["Error"] is string error) { <div class="alert alert-warning py-2 small">@error</div> }
+            @if (Model.Reviews.Count == 0) { <p class="muted-copy">Chưa có đánh giá. Trả thiết bị xong, bạn có thể chia sẻ trải nghiệm thuê.</p> }
+            else { <div class="review-list">@foreach (var review in Model.Reviews) { <article class="review-item"><div><strong>@review.CustomerName</strong><span class="rating-stars">@for (var star = 0; star < review.Rating; star++) { <i class="bi bi-star-fill"></i> }</span></div><small>@review.CreatedAtUtc.ToLocalTime().ToString("dd/MM/yyyy")</small><p>@review.Comment</p></article> }</div> }
+            @if (User.Identity?.IsAuthenticated == true && User.IsInRole("Customer"))
+            {
+                <form class="review-form" method="post" asp-controller="Catalog" asp-action="Review" asp-route-id="@Model.Product.Id">
+                    @Html.AntiForgeryToken()
+                    <label for="reviewRating">Đánh giá của bạn</label><select name="Rating" id="reviewRating"><option value="5">5 sao</option><option value="4">4 sao</option><option value="3">3 sao</option><option value="2">2 sao</option><option value="1">1 sao</option></select>
+                    <textarea name="Comment" maxlength="1200" placeholder="Chia sẻ trải nghiệm sau khi thuê xong..."></textarea><button class="btn btn-cyan btn-sm" type="submit">Gửi đánh giá</button>
+                </form>
+            }
+        </div>
+    </section>
+</div>
+@section Scripts {
+<script>
+(() => {
+    const form = document.getElementById('availabilityForm');
+    if (!form) return;
+    const start = document.getElementById('startDate');
+    const end = document.getElementById('endDate');
+    const qty = document.getElementById('quantity');
+    const result = document.getElementById('availabilityResult');
+    const submit = form.querySelector('button[type="submit"]');
+    const today = new Date();
+    const dateText = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    start.min = dateText; end.min = dateText;
+    start.addEventListener('change', () => { end.min = start.value || dateText; if (end.value && end.value < start.value) end.value = start.value; check(); });
+    end.addEventListener('change', check); qty.addEventListener('change', check);
+    async function check() {
+        if (!start.value || !end.value || end.value < start.value) { result.textContent = 'Chọn ngày hợp lệ để kiểm tra lịch.'; result.className = 'availability-result'; submit.disabled = true; return; }
+        result.textContent = 'Đang kiểm tra lịch thiết bị...'; result.className = 'availability-result'; submit.disabled = true;
+        const url = `/thiet-bi/availability?productId=@Model.Product.Id&startDate=${encodeURIComponent(start.value)}&endDate=${encodeURIComponent(end.value)}&quantity=${encodeURIComponent(qty.value)}`;
+        try {
+            const response = await fetch(url); const data = await response.json();
+            if (data.available) { result.textContent = `Còn ${data.availableQuantity} thiết bị cho khoảng ngày này.`; result.className = 'availability-result available'; submit.disabled = false; }
+            else { result.textContent = data.availableQuantity > 0 ? `Chỉ còn ${data.availableQuantity} thiết bị; hãy giảm số lượng hoặc chọn ngày khác.` : 'Thiết bị đã được đặt hết trong khoảng ngày này.'; result.className = 'availability-result unavailable'; }
+        } catch { result.textContent = 'Chưa kiểm tra được lịch. Vui lòng thử lại.'; result.className = 'availability-result unavailable'; }
+    }
+    form.addEventListener('submit', event => { if (submit.disabled) event.preventDefault(); });
+    submit.disabled = true;
+})();
+</script>
+}

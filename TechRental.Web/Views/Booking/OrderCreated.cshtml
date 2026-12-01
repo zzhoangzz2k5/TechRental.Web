@@ -1,0 +1,9 @@
+@model TechRental.Web.Domain.Entities.RentalOrder
+@{ ViewData["Title"] = "Đơn thuê đã tạo"; var initialPayment = Model.PaymentTransactions.FirstOrDefault(payment => payment.Type == TechRental.Web.Domain.Enums.PaymentType.RentalAndDeposit); }
+<section class="order-success container"><span class="success-icon"><i class="bi bi-check2"></i></span><div class="section-kicker">ĐÃ GHI NHẬN ĐƠN THUÊ</div><h1>Đơn @Model.OrderCode đã được tạo</h1><p>Đơn đang chờ xác nhận thanh toán. Cửa hàng sẽ kiểm tra lịch và gửi hướng dẫn tiếp theo.</p>
+    @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
+    <div class="success-order-card"><div><span>Mã đơn</span><strong>@Model.OrderCode</strong></div><div><span>Khoảng thuê</span><strong>@Model.StartDate.ToString("dd/MM/yyyy") – @Model.EndDate.ToString("dd/MM/yyyy")</strong></div><div><span>Tiền thuê sau ưu đãi</span><strong>@Model.TotalAmount.ToString("N0")đ</strong></div><div><span>Thanh toán ban đầu</span><strong>@((initialPayment?.Amount ?? 0).ToString("N0"))đ</strong></div></div>
+    @if (initialPayment?.Status is TechRental.Web.Domain.Enums.PaymentStatus.Pending or TechRental.Web.Domain.Enums.PaymentStatus.Failed) { <a class="btn btn-cyan mb-3" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment.Id">Chọn / đổi phương thức thanh toán <i class="bi bi-arrow-right"></i></a> }
+    <div class="success-actions"><a class="btn btn-cyan" asp-action="MyOrders">Xem đơn của tôi <i class="bi bi-arrow-right"></i></a><a class="text-link" asp-controller="Catalog" asp-action="Index">Tiếp tục khám phá</a></div></section>
+
+

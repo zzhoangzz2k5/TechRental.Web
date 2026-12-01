@@ -1,0 +1,12 @@
+@model TechRental.Web.Modules.Auth.LoginViewModel
+@{ ViewData["Title"] = "Đăng nhập"; }
+<section class="auth-page"><div class="auth-card"><div class="section-kicker">CHÀO MỪNG TRỞ LẠI</div><h1>Đăng nhập</h1><p class="auth-intro">Tiếp tục kế hoạch sáng tạo của bạn.</p>
+    @if (TempData["Success"] is string message) { <div class="alert alert-success">@message</div> }
+    <form asp-action="Login" method="post" class="auth-form"><input asp-for="ReturnUrl" type="hidden" /><div asp-validation-summary="ModelOnly" class="text-danger small"></div>
+        <label asp-for="Email"></label><input asp-for="Email" class="form-control" autocomplete="email" /><span asp-validation-for="Email" class="text-danger small"></span>
+        <label asp-for="Password"></label><input asp-for="Password" class="form-control" autocomplete="current-password" /><span asp-validation-for="Password" class="text-danger small"></span>
+        <label class="remember-check"><input asp-for="RememberMe" /> @Html.DisplayNameFor(model => model.RememberMe)</label>
+        <button class="btn btn-cyan w-100 mt-2" type="submit">Đăng nhập <i class="bi bi-arrow-right"></i></button>
+    </form><div class="auth-footnote"><a asp-action="ForgotPassword">Quên mật khẩu?</a> · Chưa có tài khoản? <a asp-action="Register">Tạo tài khoản mới</a></div>
+</div><div class="auth-aside"><span class="auth-aside-icon"><i class="bi bi-lightning-charge"></i></span><div class="section-kicker">SẴN SÀNG LÊN Ý TƯỞNG</div><h2>Gear tốt.<br /><span>Ngày quay tốt.</span></h2><p>Quản lý lịch thuê và theo dõi đơn hàng ngay trong tài khoản của bạn.</p></div></section>
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

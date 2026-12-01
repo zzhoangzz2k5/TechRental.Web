@@ -1,0 +1,99 @@
+@model IReadOnlyList<TechRental.Web.Domain.Entities.RentalOrder>
+@using TechRental.Web.Domain.Enums
+@using TechRental.Web.Domain
+@{
+    ViewData["Title"] = "Đơn thuê của tôi";
+    var activeOrders = Model.Where(order => order.Status == OrderStatus.Renting).ToList();
+    var upcomingOrders = Model.Where(order => order.Status is OrderStatus.Pending or OrderStatus.Confirmed).ToList();
+    var pastOrders = Model.Where(order => order.Status is OrderStatus.Returned or OrderStatus.Completed or OrderStatus.Cancelled).ToList();
+}
+<section class="orders-page container">
+    <div class="rental-dashboard-heading">
+        <div><div class="section-kicker">TÀI KHOẢN KHÁCH THUÊ</div><h1>Thiết bị &amp; lịch thuê</h1><p>Xem thiết bị đang giữ, hạn trả, lịch sắp nhận và lịch sử thuê của bạn.</p></div>
+        <a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">+ Thuê thiết bị</a>
+    </div>
+    @if (TempData["Success"] is string success) { <div class="alert alert-success">@success</div> }
+    @if (TempData["Error"] is string error) { <div class="alert alert-warning">@error</div> }
+
+    <div class="rental-summary-cards">
+        <a href="#currently-renting"><span><i class="bi bi-camera"></i> Đang thuê</span><strong>@activeOrders.Count</strong></a>
+        <a href="#upcoming-rentals"><span><i class="bi bi-calendar-event"></i> Sắp nhận / chờ xác nhận</span><strong>@upcomingOrders.Count</strong></a>
+        <a href="#rental-history"><span><i class="bi bi-clock-history"></i> Đã thuê</span><strong>@pastOrders.Count</strong></a>
+    </div>
+
+    <section class="rental-section" id="currently-renting">
+        <div class="rental-section-heading"><div><span class="section-kicker">THIẾT BỊ ĐANG Ở BẠN</span><h2>Đang thuê &amp; lịch trả</h2></div><span class="rental-count">@activeOrders.Count đơn</span></div>
+        @if (activeOrders.Count == 0)
+        {
+            <div class="rental-empty"><i class="bi bi-camera"></i><div><strong>Bạn chưa có thiết bị đang thuê</strong><p>Khi cửa hàng bàn giao thiết bị, đơn sẽ xuất hiện tại đây cùng hạn trả.</p></div></div>
+        }
+        else
+        {
+            <div class="rental-card-list">
+                @foreach (var order in activeOrders)
+                {
+                    var pendingExtension = order.ExtensionRequests.FirstOrDefault(request => request.Status == ExtensionRequestStatus.Pending);
+                    var extensionPayments = order.PaymentTransactions.Where(payment => payment.Type == PaymentType.Extension && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed).OrderBy(payment => payment.CreatedAtUtc).ToList();
+                    var daysUntilReturn = (order.EndDate.Date - VietnamClock.Today).Days;
+                    <article class="customer-rental-card active-rental-card">
+                        <div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge status-renting">Đang thuê</span></div>
+                        <div class="customer-rental-products">@foreach (var detail in order.Details) { <div><span>@detail.Product.Name</span><strong>×@detail.Quantity</strong></div> }</div>
+                        <div class="return-deadline @(daysUntilReturn < 0 ? "return-overdue" : daysUntilReturn <= 1 ? "return-soon" : "")"><i class="bi bi-calendar-check"></i><div><span>HẠN TRẢ THIẾT BỊ</span><strong>@order.EndDate.ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))</strong><small>@(daysUntilReturn < 0 ? $"Đã quá hạn {Math.Abs(daysUntilReturn)} ngày" : daysUntilReturn == 0 ? "Hạn trả hôm nay" : $"Còn {daysUntilReturn} ngày")</small></div></div>
+                        @if (pendingExtension is not null)
+                        {
+                            <div class="extension-pending"><i class="bi bi-hourglass-split"></i> Đã gửi yêu cầu gia hạn đến @pendingExtension.RequestedEndDate.ToString("dd/MM/yyyy"). Cửa hàng đang duyệt; Admin/nhân viên xem yêu cầu trong mục “Yêu cầu gia hạn”.</div>
+                        }
+                        else
+                        {
+                            <form class="extension-inline customer-extension-form" method="post" asp-action="RequestExtension" asp-route-orderId="@order.Id">
+                                @Html.AntiForgeryToken()
+                                <label>Muốn thuê thêm đến ngày
+                                    <input type="date" name="requestedEndDate" min="@order.EndDate.AddDays(1).ToString("yyyy-MM-dd")" required />
+                                </label>
+                                <button class="btn btn-outline-cyan btn-sm" type="submit">Kiểm tra lịch &amp; gửi yêu cầu</button>
+                            </form>
+                        }
+                        @foreach (var extensionPayment in extensionPayments)
+                        {
+                            <div class="extension-payment-due"><div><span>PHÍ GIA HẠN · @(extensionPayment.Status == PaymentStatus.Failed ? "THANH TOÁN CHƯA THÀNH CÔNG" : "CHỜ THANH TOÁN")</span><strong>@extensionPayment.Amount.ToString("N0")₫</strong></div><a class="btn btn-cyan btn-sm" asp-controller="Payment" asp-action="Extension" asp-route-paymentId="@extensionPayment.Id">@(extensionPayment.Status == PaymentStatus.Failed ? "Thử lại thanh toán" : "Thanh toán gia hạn")</a></div>
+                        }
+                        <div class="customer-rental-footer"><span>Tiền thuê hiện tại: <strong>@order.TotalAmount.ToString("N0")₫</strong></span><a asp-action="OrderCreated" asp-route-id="@order.Id">Chi tiết đơn <i class="bi bi-arrow-right"></i></a></div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="rental-section" id="upcoming-rentals">
+        <div class="rental-section-heading"><div><span class="section-kicker">ĐƠN CHƯA BÀN GIAO</span><h2>Sắp nhận / chờ xác nhận</h2></div><span class="rental-count">@upcomingOrders.Count đơn</span></div>
+        @if (upcomingOrders.Count == 0) { <div class="rental-empty compact"><i class="bi bi-calendar2-check"></i><div><strong>Không có lịch nhận sắp tới</strong><p>Đơn mới đặt hoặc đã xác nhận sẽ hiển thị tại đây.</p></div></div> }
+        else
+        {
+            <div class="rental-card-list">@foreach (var order in upcomingOrders)
+            {
+                <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : "Chờ cửa hàng xác nhận")</span></div>
+                    <div class="customer-rental-products">@foreach (var detail in order.Details) { <div><span>@detail.Product.Name</span><strong>×@detail.Quantity</strong></div> }</div>
+                    <div class="upcoming-dates"><div><span>NGÀY NHẬN</span><strong>@order.StartDate.ToString("dd/MM/yyyy")</strong></div><i class="bi bi-arrow-right"></i><div><span>NGÀY TRẢ DỰ KIẾN</span><strong>@order.EndDate.ToString("dd/MM/yyyy")</strong></div></div>
+                    <div class="customer-rental-footer"><span>Tổng tiền: <strong>@order.TotalAmount.ToString("N0")₫</strong></span><a asp-action="OrderCreated" asp-route-id="@order.Id">Chi tiết &amp; thanh toán <i class="bi bi-arrow-right"></i></a></div>
+                    @if (order.Status == OrderStatus.Pending && !order.PaymentTransactions.Any(payment => payment.Status == PaymentStatus.Succeeded))
+                    {
+                        <form method="post" asp-action="CancelOrder" asp-route-id="@order.Id" class="mt-2">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-danger btn-sm">Hủy đơn đang chờ</button></form>
+                    }
+                </article>
+            }</div>
+        }
+    </section>
+
+    <section class="rental-section" id="rental-history">
+        <div class="rental-section-heading"><div><span class="section-kicker">CÁC ĐƠN TRƯỚC ĐÂY</span><h2>Lịch sử thuê</h2></div><span class="rental-count">@pastOrders.Count đơn</span></div>
+        @if (pastOrders.Count == 0) { <div class="rental-empty compact"><i class="bi bi-clock-history"></i><div><strong>Chưa có lịch sử thuê</strong><p>Đơn đã trả hoặc đã hoàn tất sẽ được lưu tại đây.</p></div></div> }
+        else
+        {
+            <div class="rental-history-list">@foreach (var order in pastOrders)
+            {
+                <article class="rental-history-row"><div><strong>@order.OrderCode</strong><span>@string.Join(", ", order.Details.Select(detail => $"{detail.Product.Name} ×{detail.Quantity}"))</span></div><div><small>Thời gian thuê</small><strong>@order.StartDate.ToString("dd/MM/yyyy") – @order.EndDate.ToString("dd/MM/yyyy")</strong></div><div><small>Trạng thái</small><span class="status-badge @(order.Status is OrderStatus.Returned or OrderStatus.Completed ? "status-completed" : "status-cancelled")">@(order.Status == OrderStatus.Cancelled ? "Đã hủy" : order.Status == OrderStatus.Returned ? "Đã trả · chờ quyết toán" : "Đã hoàn tất")</span></div><a asp-action="OrderCreated" asp-route-id="@order.Id">Xem đơn</a></article>
+            }</div>
+        }
+    </section>
+</section>
+

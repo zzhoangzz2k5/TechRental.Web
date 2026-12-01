@@ -1,0 +1,38 @@
+@model TechRental.Web.Modules.Payment.ExtensionPaymentViewModel
+@using TechRental.Web.Domain.Enums
+@{ ViewData["Title"] = "Thanh toán gia hạn"; }
+<section class="payment-page container">
+    <div class="section-kicker">THANH TOÁN KHOẢN GIA HẠN</div>
+    <h1>Chọn phương thức thanh toán</h1>
+    <p>Đơn <strong>@Model.Payment.RentalOrder.OrderCode</strong> · hạn trả mới <strong>@Model.Payment.RentalOrder.EndDate.ToString("dd/MM/yyyy")</strong></p>
+    <div class="payment-card extension-payment-card">
+        <div><span class="section-kicker">PHÍ GIA HẠN</span><h2>@Model.Payment.Amount.ToString("N0")₫</h2><p>Khoản thanh toán sẽ được gắn riêng với lần gia hạn này.</p></div>
+        <div class="extension-payment-options">
+            @foreach (var option in new[] {
+                (PaymentMethod.VNPay, "VNPay", "Thanh toán qua cổng VNPay"),
+                (PaymentMethod.VietQR, "Quét mã QR ngân hàng", "Chuyển khoản bằng ứng dụng ngân hàng"),
+                (PaymentMethod.MoMo, "Ví MoMo", "Thanh toán qua ví MoMo Sandbox"),
+                (PaymentMethod.Visa, "Visa / thẻ quốc tế", "Thanh toán an toàn qua VNPay"),
+                (PaymentMethod.Cash, "Tiền mặt tại quầy", "Nhân viên ghi nhận khi nhận tiền")
+            }.Where(option => Model.Payment.Status != PaymentStatus.Pending || Model.Payment.Method == PaymentMethod.Cash || string.IsNullOrWhiteSpace(Model.Payment.MerchantReference) || option.Item1 == Model.Payment.Method))
+            {
+                <form method="post" asp-action="PayExtension" asp-route-paymentId="@Model.Payment.Id">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="method" value="@option.Item1" />
+                    <button class="payment-option-button" type="submit"><span><strong>@option.Item2</strong><small>@option.Item3</small></span><i class="bi bi-arrow-right"></i></button>
+                </form>
+            }
+        </div>
+    </div>
+    @if (Model.Payment.Status == PaymentStatus.Pending && Model.Payment.Method != PaymentMethod.Cash && !string.IsNullOrWhiteSpace(Model.Payment.MerchantReference))
+    {
+        <div class="alert alert-warning mt-3">
+            Phương thức @Model.Payment.Method đang có giao dịch chờ kết quả. Chỉ chọn lại nếu bạn đã hủy hoặc cổng báo thanh toán thất bại.
+            <form method="post" asp-action="ChangeExtensionMethod" asp-route-paymentId="@Model.Payment.Id" class="mt-2">
+                @Html.AntiForgeryToken()
+                <button class="btn btn-sm btn-outline-danger" type="submit">Giao dịch đã hủy/thất bại — chọn cách thanh toán khác</button>
+            </form>
+        </div>
+    }
+    <a class="btn btn-outline-cyan mt-3" asp-controller="Booking" asp-action="MyOrders">Quay lại thiết bị đang thuê</a>
+</section>

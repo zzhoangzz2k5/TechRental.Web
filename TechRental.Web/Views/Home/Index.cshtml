@@ -1,0 +1,92 @@
+@model TechRental.Web.Modules.Catalog.HomeIndexViewModel
+@{
+    ViewData["Title"] = "Thuê thiết bị công nghệ, sẵn sàng cho ý tưởng lớn";
+}
+
+<section class="hero-section">
+    <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-dot"></span> THIẾT BỊ CHUẨN · TRẢI NGHIỆM THẬT</div>
+        <h1>Ý tưởng lớn.<br /><span>Thiết bị sẵn sàng.</span></h1>
+        <p class="hero-description">Thuê máy ảnh, ống kính, flycam và thiết bị sáng tạo theo ngày. Chọn đúng gear cho dự án của bạn, không cần đầu tư cả gia tài.</p>
+        <div class="hero-actions">
+            <a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Khám phá thiết bị <i class="bi bi-arrow-up-right"></i></a>
+            <a class="hero-secondary-link" href="#how-it-works"><i class="bi bi-play-circle"></i> Cách thuê đơn giản</a>
+        </div>
+        <div class="hero-trust">
+            <div class="avatar-stack"><span>H</span><span>M</span><span>A</span><span><i class="bi bi-plus"></i></span></div>
+            <div><strong>Được tin dùng bởi cộng đồng sáng tạo</strong><small>Thiết bị kiểm tra kỹ trước mỗi lượt thuê</small></div>
+        </div>
+    </div>
+    <div class="hero-visual">
+        <div class="hero-photo-wrap">
+            <img class="hero-photo" src="https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&amp;fit=crop&amp;w=1200&amp;q=88" alt="Máy ảnh sẵn sàng cho buổi chụp" />
+            <div class="hero-image-shade"></div>
+            <div class="hero-photo-label"><span class="live-dot"></span> GEAR ĐƯỢC KIỂM ĐỊNH</div>
+            <div class="floating-spec-card">
+                <div class="spec-icon"><i class="bi bi-camera2"></i></div>
+                <div><strong>Gear chuyên nghiệp</strong><small>Sẵn sàng cho ngày hôm nay</small></div>
+                <i class="bi bi-check-circle-fill spec-check"></i>
+            </div>
+        </div>
+        <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div>
+        <div class="hero-number"><strong>01</strong><span>Đồ nghề tốt<br />khởi đầu tốt</span></div>
+    </div>
+</section>
+
+<section class="quick-benefits" aria-label="Lợi ích">
+    <div class="benefit-item"><span class="benefit-icon"><i class="bi bi-shield-check"></i></span><div><strong>Kiểm tra từng thiết bị</strong><small>Chất lượng rõ ràng trước khi nhận</small></div></div>
+    <div class="benefit-item"><span class="benefit-icon"><i class="bi bi-calendar2-check"></i></span><div><strong>Lịch thuê linh hoạt</strong><small>Thuê đúng số ngày bạn cần</small></div></div>
+    <div class="benefit-item"><span class="benefit-icon"><i class="bi bi-headset"></i></span><div><strong>Luôn có người hỗ trợ</strong><small>Tư vấn chọn gear phù hợp</small></div></div>
+</section>
+
+<section class="content-section category-section">
+    <div class="section-heading">
+        <div><div class="section-kicker">CHỌN ĐÚNG GEAR</div><h2>Bắt đầu từ nhu cầu của bạn</h2></div>
+        <a class="text-link" asp-controller="Catalog" asp-action="Index">Tất cả danh mục <i class="bi bi-arrow-right"></i></a>
+    </div>
+    <div class="category-grid">
+        @foreach (var category in Model.Categories)
+        {
+            <a class="category-tile" asp-controller="Catalog" asp-action="Index" asp-route-categoryId="@category.Id">
+                <span class="category-icon"><i class="bi @category.Icon"></i></span>
+                <span class="category-title">@category.Name</span>
+                <span class="category-count">@category.ProductCount thiết bị</span>
+                <i class="bi bi-arrow-up-right category-arrow"></i>
+            </a>
+        }
+    </div>
+</section>
+
+<section class="content-section featured-section">
+    <div class="section-heading">
+        <div><div class="section-kicker">ĐƯỢC CHỌN NHIỀU</div><h2>Gear cho dự án tiếp theo</h2></div>
+        <a class="text-link" asp-controller="Catalog" asp-action="Index">Xem toàn bộ thiết bị <i class="bi bi-arrow-right"></i></a>
+    </div>
+    @if (Model.FeaturedProducts.Count == 0)
+    {
+        <div class="empty-state"><i class="bi bi-camera"></i><h3>Thiết bị đang được cập nhật</h3><p>Danh mục sản phẩm sẽ xuất hiện tại đây ngay khi được thêm vào kho.</p></div>
+    }
+    else
+    {
+        <div class="product-grid">
+            @foreach (var product in Model.FeaturedProducts)
+            {
+                <partial name="_ProductCard" model="product" />
+            }
+        </div>
+    }
+</section>
+
+<section class="how-section" id="how-it-works">
+    <div class="how-intro"><div class="section-kicker">THUÊ NHANH, LÀM ĐIỀU HAY</div><h2>Từ ý tưởng đến<br /><span>ngày bấm máy.</span></h2><p>Chọn thiết bị, chọn ngày, nhận gear đã sẵn sàng. Phần còn lại là câu chuyện của bạn.</p><a class="btn btn-light-navy" asp-controller="Catalog" asp-action="Index">Chọn thiết bị <i class="bi bi-arrow-up-right"></i></a></div>
+    <div class="steps-list">
+        <div class="step-row"><span class="step-index">01</span><div><strong>Chọn thiết bị hợp dự án</strong><p>Xem thông số, phụ kiện đi kèm và giá thuê rõ ràng.</p></div><i class="bi bi-search"></i></div>
+        <div class="step-row"><span class="step-index">02</span><div><strong>Chọn ngày và đặt lịch</strong><p>Kiểm tra lịch trống, chọn phương thức đặt cọc phù hợp.</p></div><i class="bi bi-calendar2-week"></i></div>
+        <div class="step-row"><span class="step-index">03</span><div><strong>Nhận gear, bắt đầu sáng tạo</strong><p>Đối chiếu checklist phụ kiện cùng nhân viên khi nhận máy.</p></div><i class="bi bi-lightning-charge"></i></div>
+    </div>
+</section>
+
+<section class="closing-banner">
+    <div><div class="section-kicker">DỰ ÁN ĐANG CHỜ BẠN</div><h2>Thiết bị phù hợp đang ở ngay đây.</h2><p>Tìm gear cho buổi chụp, chuyến đi hay ý tưởng sắp tới.</p></div>
+    <a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Khám phá ngay <i class="bi bi-arrow-up-right"></i></a>
+</section>

@@ -1,0 +1,60 @@
+@model TechRental.Web.Modules.Booking.CheckoutViewModel
+@using TechRental.Web.Domain.Enums
+@{ ViewData["Title"] = "Xác nhận thuê"; }
+<section class="checkout-page container">
+    <div class="cart-page-heading"><div class="section-kicker">BƯỚC CUỐI TRƯỚC KHI ĐẶT LỊCH</div><h1>Xác nhận thuê thiết bị</h1><p>Kiểm tra ngày thuê, hình thức đặt cọc và phương thức thanh toán.</p></div>
+    <form method="post" asp-action="Checkout" id="checkoutForm">
+        @Html.AntiForgeryToken()
+        <div asp-validation-summary="ModelOnly" class="alert alert-warning"></div>
+        <div class="checkout-layout"><div class="checkout-main">
+            <section class="checkout-panel"><div class="checkout-step"><span>01</span><div><h2>Thời gian thuê</h2><p>Ngày nhận và ngày trả được tính bao gồm cả hai ngày.</p></div></div>
+                <div class="checkout-date-grid"><div><label asp-for="StartDate"></label><input asp-for="StartDate" type="date" class="form-control" /><span asp-validation-for="StartDate" class="text-danger small"></span></div><div><label asp-for="EndDate"></label><input asp-for="EndDate" type="date" class="form-control" /><span asp-validation-for="EndDate" class="text-danger small"></span></div></div>
+            </section>
+            <section class="checkout-panel"><div class="checkout-step"><span>02</span><div><h2>Chọn cách đặt cọc</h2><p>Chọn phương án tiện nhất cho bạn.</p></div></div>
+                <div class="choice-grid"><label class="choice-card"><input asp-for="DepositOption" type="radio" value="@DepositOption.FullMoneyDeposit" /><span class="choice-check"><i class="bi bi-check2"></i></span><strong>Đặt cọc tiền</strong><small>Thanh toán tiền thuê và cọc thiết bị trực tuyến. Tiền cọc được đối soát khi trả máy.</small><b>Thanh toán toàn bộ online</b></label><label class="choice-card"><input asp-for="DepositOption" type="radio" value="@DepositOption.BookingFeeAndIdCard" /><span class="choice-check"><i class="bi bi-check2"></i></span><strong>Giữ lịch 30% + CCCD gốc</strong><small>Thanh toán phí giữ lịch 30%, mang CCCD gốc đến cửa hàng khi nhận thiết bị.</small><b>Phần còn lại thanh toán tại quầy</b></label></div>
+            </section>
+            <section class="checkout-panel"><div class="checkout-step"><span>03</span><div><h2>Mã ưu đãi &amp; thanh toán</h2><p>Mã giảm giá áp dụng trên tiền thuê sau ưu đãi theo số ngày.</p></div></div>
+                <div class="coupon-entry"><input asp-for="CouponCode" class="form-control" placeholder="Nhập mã, ví dụ TECH10" /><button type="button" id="applyCoupon" class="btn btn-outline-cyan">Áp dụng</button></div><div id="couponMessage" class="coupon-message">@Model.CouponMessage</div>
+                <label class="payment-choice"><input asp-for="PaymentMethod" type="radio" value="@PaymentMethod.VNPay" /><span><strong>VNPay</strong><small>Thanh toán online qua VNPay Sandbox</small></span><i class="bi bi-credit-card-2-front"></i></label>
+                <label class="payment-choice"><input asp-for="PaymentMethod" type="radio" value="@PaymentMethod.Visa" /><span><strong>Visa / thẻ quốc tế</strong><small>Thanh toán qua cổng VNPay</small></span><i class="bi bi-credit-card"></i></label>
+                <label class="payment-choice"><input asp-for="PaymentMethod" type="radio" value="@PaymentMethod.MoMo" /><span><strong>Ví MoMo</strong><small>Thanh toán qua MoMo Sandbox</small></span><i class="bi bi-wallet2"></i></label>
+                <label class="payment-choice"><input asp-for="PaymentMethod" type="radio" value="@PaymentMethod.VietQR" /><span><strong>Chuyển khoản VietQR</strong><small>Quét QR với mã đơn hàng riêng</small></span><i class="bi bi-qr-code"></i></label>
+                <label class="payment-choice"><input asp-for="PaymentMethod" type="radio" value="@PaymentMethod.Cash" /><span><strong>Tiền mặt tại quầy</strong><small>Thanh toán khi nhận thiết bị theo xác nhận của cửa hàng</small></span><i class="bi bi-cash-coin"></i></label>
+            </section>
+        </div><aside class="checkout-summary"><div class="section-kicker">ĐƠN THUÊ CỦA BẠN</div><div class="checkout-items">@foreach (var item in Model.Cart.Items) { <div><span>@item.Name <small>×@item.Quantity</small></span><strong>@item.RentalPricePerDay.ToString("N0")đ/ngày</strong></div> }</div>
+            <div class="summary-line"><span>Số ngày</span><strong id="quoteDays">—</strong></div><div class="summary-line"><span>Tiền thuê</span><strong id="quoteSubtotal">—</strong></div><div class="summary-line discount-line"><span>Ưu đãi</span><strong id="quoteDiscount">—</strong></div><div class="summary-line"><span id="depositLabel">Tiền cọc</span><strong id="quoteDeposit">—</strong></div><div class="summary-total"><span>Thanh toán online</span><strong id="quoteDue">—</strong></div>
+            <p class="checkout-legal"><i class="bi bi-shield-check"></i> Bằng cách đặt thuê, bạn đồng ý đối chiếu thiết bị và phụ kiện khi giao nhận.</p><button class="btn btn-cyan w-100" type="submit">Tạo đơn thuê <i class="bi bi-arrow-right"></i></button><a class="checkout-back" asp-action="Cart">Quay lại giỏ thuê</a>
+        </aside></div>
+    </form>
+</section>
+@section Scripts {
+<script>
+(() => {
+    const start = document.getElementById('StartDate'); const end = document.getElementById('EndDate');
+    const coupon = document.getElementById('CouponCode'); const couponMessage = document.getElementById('couponMessage');
+    const currency = value => new Intl.NumberFormat('vi-VN').format(value || 0) + 'đ';
+    const updateQuote = async () => {
+        if (!start.value || !end.value) return;
+        const deposit = document.querySelector('input[name="DepositOption"]:checked')?.value || 'FullMoneyDeposit';
+        const url = `/gio-hang/bao-gia?startDate=${encodeURIComponent(start.value)}&endDate=${encodeURIComponent(end.value)}&depositOption=${encodeURIComponent(deposit)}&couponCode=${encodeURIComponent(coupon.value)}`;
+        try {
+            const response = await fetch(url); const data = await response.json();
+            if (!response.ok) { couponMessage.textContent = data.message || 'Không tính được báo giá.'; couponMessage.className = 'coupon-message error'; return; }
+            document.getElementById('quoteDays').textContent = `${data.rentalDays} ngày`;
+            document.getElementById('quoteSubtotal').textContent = currency(data.rentalSubtotal);
+            document.getElementById('quoteDiscount').textContent = `−${currency(data.tierDiscount + data.couponDiscount)}`;
+            document.getElementById('quoteDeposit').textContent = deposit === 'FullMoneyDeposit' ? currency(data.depositAmount) : currency(data.bookingFeeAmount);
+            document.getElementById('depositLabel').textContent = deposit === 'FullMoneyDeposit' ? 'Tiền cọc thiết bị' : 'Phí giữ lịch 30%';
+            document.getElementById('quoteDue').textContent = currency(data.amountDueOnline);
+            couponMessage.textContent = data.couponCode ? `Đã áp dụng mã ${data.couponCode}.` : (coupon.value ? 'Mã chưa được áp dụng cho đơn này.' : '');
+            couponMessage.className = 'coupon-message ' + (data.couponCode ? 'success' : '');
+        } catch { couponMessage.textContent = 'Chưa thể tính báo giá. Vui lòng thử lại.'; couponMessage.className = 'coupon-message error'; }
+    };
+    document.getElementById('applyCoupon').addEventListener('click', updateQuote);
+    start.addEventListener('change', updateQuote); end.addEventListener('change', updateQuote); coupon.addEventListener('change', updateQuote);
+    document.querySelectorAll('input[name="DepositOption"]').forEach(radio => radio.addEventListener('change', updateQuote));
+    if (start.value && end.value) updateQuote();
+})();
+</script>
+<partial name="_ValidationScriptsPartial" />
+}

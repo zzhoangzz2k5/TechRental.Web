@@ -1,0 +1,25 @@
+@model IReadOnlyList<TechRental.Web.Domain.Entities.Category>
+@{ ViewData["Title"] = "Quản lý danh mục"; Layout = "_AdminLayout"; }
+<div class="admin-page-heading"><div><p class="eyebrow">KHO THIẾT BỊ</p><h1>Danh mục thiết bị</h1><p>Thêm hoặc đổi tên danh mục; sản phẩm đang liên kết sẽ được giữ nguyên.</p></div><a class="btn btn-outline-dark" asp-action="Index">← Sản phẩm</a></div>
+@if (TempData["Success"] is string success) { <div class="alert alert-success">@success</div> }
+@if (TempData["Error"] is string error) { <div class="alert alert-warning">@error</div> }
+<section class="admin-panel mb-4">
+    <h2>Thêm danh mục</h2>
+    <form asp-action="CreateCategory" method="post" class="row g-3 align-items-end">
+        @Html.AntiForgeryToken()
+        <div class="col-md-4"><label class="form-label" for="newCategoryName">Tên danh mục</label><input class="form-control" id="newCategoryName" name="name" maxlength="100" required /></div>
+        <div class="col-md-6"><label class="form-label" for="newCategoryDescription">Mô tả</label><input class="form-control" id="newCategoryDescription" name="description" maxlength="300" /></div>
+        <div class="col-md-2"><button class="btn btn-dark w-100" type="submit">Thêm</button></div>
+    </form>
+</section>
+<section class="admin-panel table-responsive"><table class="table align-middle"><thead><tr><th>Tên danh mục</th><th>Mô tả</th><th>Sản phẩm</th><th></th></tr></thead><tbody>
+@foreach (var category in Model)
+{
+    <tr>
+        <td colspan="4"><div class="row g-2 align-items-center">
+            <form asp-action="EditCategory" asp-route-id="@category.Id" method="post" class="col-10 row g-2 align-items-center">@Html.AntiForgeryToken()<div class="col-md-4"><input class="form-control" name="name" value="@category.Name" maxlength="100" required /></div><div class="col-md-5"><input class="form-control" name="description" value="@category.Description" maxlength="300" /></div><div class="col-md-1 text-muted">@category.Products.Count</div><div class="col-md-2"><button class="btn btn-sm btn-outline-primary" type="submit">Lưu</button></div></form>
+            <form asp-action="DeleteCategory" asp-route-id="@category.Id" method="post" class="col-2">@Html.AntiForgeryToken()<button class="btn btn-sm btn-outline-danger" type="submit" disabled="@(category.Products.Count != 0)">Xóa</button></form>
+        </div></td>
+    </tr>
+}
+</tbody></table></section>

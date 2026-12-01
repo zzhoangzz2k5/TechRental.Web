@@ -1,0 +1,38 @@
+@model IReadOnlyList<TechRental.Web.Modules.Operations.ExtensionRequestAdminRow>
+@using TechRental.Web.Domain.Enums
+@{ ViewData["Title"] = "Yêu cầu & lịch sử gia hạn"; Layout = "_AdminLayout"; var pendingCount = Model.Count(row => row.Request.Status == ExtensionRequestStatus.Pending); }
+<div class="admin-page-heading"><div><p class="eyebrow">LỊCH THUÊ</p><h1>Yêu cầu &amp; lịch sử gia hạn</h1><p>Đang chờ duyệt: <strong>@pendingCount</strong> · Theo dõi khoản phí đã thu và trạng thái từng lần gia hạn.</p></div></div>
+<div class="admin-panel table-responsive"><table class="table align-middle"><thead><tr><th>Đơn / khách hàng</th><th>Hạn trả mới</th><th>Ngày yêu cầu</th><th>Phí gia hạn</th><th>Trạng thái gia hạn</th><th>Thanh toán</th><th>Thao tác</th></tr></thead><tbody>
+@foreach (var row in Model)
+{
+    var req = row.Request;
+    var paymentLabel = row.Payment?.Status switch
+    {
+        PaymentStatus.Succeeded => "Đã thanh toán",
+        PaymentStatus.Pending => "Chờ thanh toán",
+        PaymentStatus.Failed => "Thanh toán thất bại",
+        PaymentStatus.Refunded => "Đã hoàn tiền",
+        _ => req.Status == ExtensionRequestStatus.Approved ? "Chưa có giao dịch" : "—"
+    };
+    var extensionLabel = req.Status switch
+    {
+        ExtensionRequestStatus.Pending => "Chờ duyệt",
+        ExtensionRequestStatus.Rejected => "Đã từ chối",
+        _ when row.Payment?.Status == PaymentStatus.Succeeded => "Gia hạn thành công",
+        _ when row.Payment?.Status == PaymentStatus.Pending => "Đã duyệt · chờ thanh toán",
+        _ when row.Payment?.Status == PaymentStatus.Failed => "Đã duyệt · thanh toán lỗi",
+        _ => "Đã duyệt"
+    };
+    <tr>
+        <td><strong>@req.RentalOrder.OrderCode</strong><small class="d-block text-muted">@req.RentalOrder.User.FullName</small></td>
+        <td>@req.RequestedEndDate.ToString("dd/MM/yyyy")</td>
+        <td>@req.RequestedAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+        <td>@req.QuotedAmount.ToString("N0")₫</td>
+        <td><span class="status-badge @(row.Payment?.Status == PaymentStatus.Succeeded ? "status-completed" : req.Status == ExtensionRequestStatus.Rejected ? "status-cancelled" : "")">@extensionLabel</span>@if (req.StaffNote is not null) { <small class="d-block text-muted mt-1">@req.StaffNote</small> }</td>
+        <td><span class="status-badge @(row.Payment?.Status == PaymentStatus.Succeeded ? "status-completed" : "")">@paymentLabel</span>@if (row.Payment is not null) { <small class="d-block text-muted">@row.Payment.Method · @row.Payment.CompletedAtUtc?.ToLocalTime().ToString("dd/MM HH:mm")</small> }</td>
+        <td>@if (req.Status == ExtensionRequestStatus.Pending) { <form asp-action="DecideExtension" asp-route-requestId="@req.Id" method="post" class="extension-decision"><input name="staffNote" class="form-control form-control-sm" placeholder="Ghi chú"/><button class="btn btn-sm btn-success" name="approve" value="true">Duyệt</button><button class="btn btn-sm btn-outline-danger" name="approve" value="false">Từ chối</button>@Html.AntiForgeryToken()</form> } else { <a class="btn btn-sm btn-outline-secondary" asp-action="Details" asp-route-id="@req.RentalOrderId">Xem đơn thuê</a> }</td>
+    </tr>
+}
+</tbody></table>@if(Model.Count==0){<p class="p-3 text-muted">Chưa có yêu cầu gia hạn nào.</p>}</div>
+
+

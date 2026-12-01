@@ -1,0 +1,14 @@
+@model TechRental.Web.Modules.Auth.RegisterViewModel
+@{ ViewData["Title"] = "Tạo tài khoản"; }
+<section class="auth-page"><div class="auth-card"><div class="section-kicker">THAM GIA TECHRENTAL</div><h1>Tạo tài khoản</h1><p class="auth-intro">Bắt đầu tìm thiết bị cho dự án tiếp theo của bạn.</p>
+    @if (TempData["Success"] is string message) { <div class="alert alert-success">@message</div> }
+    <form asp-action="Register" method="post" class="auth-form"><div asp-validation-summary="ModelOnly" class="text-danger small"></div>
+        <label asp-for="FullName"></label><input asp-for="FullName" class="form-control" autocomplete="name" /><span asp-validation-for="FullName" class="text-danger small"></span>
+        <label asp-for="Email"></label><input asp-for="Email" class="form-control" autocomplete="email" /><span asp-validation-for="Email" class="text-danger small"></span>
+        <label asp-for="PhoneNumber"></label><input asp-for="PhoneNumber" class="form-control" autocomplete="tel" /><span asp-validation-for="PhoneNumber" class="text-danger small"></span>
+        <label asp-for="Password"></label><input asp-for="Password" class="form-control" autocomplete="new-password" /><span asp-validation-for="Password" class="text-danger small"></span>
+        <label asp-for="ConfirmPassword"></label><input asp-for="ConfirmPassword" class="form-control" autocomplete="new-password" /><span asp-validation-for="ConfirmPassword" class="text-danger small"></span>
+        <button class="btn btn-cyan w-100 mt-3" type="submit">Tạo tài khoản <i class="bi bi-arrow-right"></i></button>
+    </form><div class="auth-footnote">Đã có tài khoản? <a asp-action="Login">Đăng nhập</a></div>
+</div><div class="auth-aside"><span class="auth-aside-icon"><i class="bi bi-camera2"></i></span><div class="section-kicker">GEAR CHO MỌI Ý TƯỞNG</div><h2>Không cần sở hữu.<br /><span>Chỉ cần bắt đầu.</span></h2><p>Chọn ngày thuê linh hoạt, phụ kiện rõ ràng, thiết bị được kiểm tra trước khi bàn giao.</p></div></section>
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

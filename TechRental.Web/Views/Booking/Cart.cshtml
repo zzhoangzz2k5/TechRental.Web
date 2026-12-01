@@ -1,0 +1,24 @@
+@model TechRental.Web.Modules.Booking.CartViewModel
+@{ ViewData["Title"] = "Giỏ thuê thiết bị"; }
+<section class="cart-page container">
+    <div class="cart-page-heading"><div class="section-kicker">GOM GEAR CHO DỰ ÁN</div><h1>Giỏ thuê của bạn</h1><p>@(Model.StartDate.HasValue && Model.EndDate.HasValue ? $"Ngày thuê đang chọn: {Model.StartDate:dd/MM/yyyy} - {Model.EndDate:dd/MM/yyyy}. Bạn có thể đổi ở bước thanh toán." : "Ngày nhận và ngày trả sẽ được chọn ở bước tiếp theo.")</p></div>
+    @if (TempData["Success"] is string success) { <div class="alert alert-success">@success</div> }
+    @if (TempData["Error"] is string error) { <div class="alert alert-warning">@error</div> }
+    @if (Model.Items.Count == 0)
+    {
+        <div class="empty-state"><i class="bi bi-bag"></i><h3>Giỏ thuê đang trống</h3><p>Chọn thiết bị phù hợp với dự án của bạn để bắt đầu.</p><a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Khám phá thiết bị</a></div>
+    }
+    else
+    {
+        <div class="cart-layout"><div class="cart-items">
+            @foreach (var item in Model.Items)
+            {
+                <article class="cart-item"><img src="@item.ImageUrl" alt="@item.Name" onerror="this.onerror=null;this.src='/images/gear-placeholder.svg';" /><div class="cart-item-info"><span>@item.CategoryName · @item.Model</span><h2>@item.Name</h2><strong>@item.RentalPricePerDay.ToString("N0")đ <small>/ ngày</small></strong><small>Còn @item.AvailableQuantity thiết bị trong lịch đã chọn · Giỏ: @item.Quantity</small><form method="post" asp-action="UpdateCartQuantity" class="cart-quantity-form">@Html.AntiForgeryToken()<input type="hidden" name="productId" value="@item.ProductId"/><label>Số lượng <input name="quantity" type="number" min="1" max="10" value="@item.Quantity" aria-label="Số lượng @item.Name"/></label><button class="btn btn-outline-cyan btn-sm" type="submit">Cập nhật</button></form></div><form method="post" asp-action="RemoveFromCart" asp-route-productId="@item.ProductId">@Html.AntiForgeryToken()<button class="remove-cart" type="submit" aria-label="Xóa @item.Name"><i class="bi bi-trash3"></i></button></form></article>
+            }
+            <a class="text-link" asp-controller="Catalog" asp-action="Index"><i class="bi bi-arrow-left"></i> Tiếp tục chọn thiết bị</a>
+        </div><aside class="cart-summary"><div class="section-kicker">TÓM TẮT GIỎ THUÊ</div><h2>@Model.ItemCount thiết bị</h2><div class="summary-line"><span>Tạm tính mỗi ngày</span><strong>@Model.DailySubtotal.ToString("N0")đ</strong></div><div class="summary-line"><span>Tiền cọc tối đa</span><strong>@Model.DepositTotal.ToString("N0")đ</strong></div><p>Giá thuê cuối cùng được tính theo số ngày, ưu đãi bậc thang và mã giảm giá.</p>
+            @if (User.Identity?.IsAuthenticated == true) { <a class="btn btn-cyan w-100" asp-action="Checkout">Chọn ngày &amp; thanh toán <i class="bi bi-arrow-right"></i></a> }
+            else { <a class="btn btn-cyan w-100" asp-controller="Auth" asp-action="Login" asp-route-returnUrl="/gio-hang/thanh-toan">Đăng nhập để tiếp tục <i class="bi bi-arrow-right"></i></a> }
+        </aside></div>
+    }
+</section>

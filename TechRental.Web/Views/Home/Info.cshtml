@@ -1,0 +1,14 @@
+@{
+    ViewData["Title"] ??= "Thông tin hỗ trợ";
+    var contentBlocks = (IEnumerable<(string Title, string Body)>)ViewBag.Sections;
+}
+<section class="content-section container">
+    <div class="section-kicker">HỖ TRỢ KHÁCH THUÊ</div>
+    <h1>@ViewData["Title"]</h1>
+    <p>@ViewBag.Intro</p>
+    @foreach (var block in contentBlocks)
+    {
+        <h2>@block.Title</h2>
+        <p>@block.Body</p>
+    }
+</section>

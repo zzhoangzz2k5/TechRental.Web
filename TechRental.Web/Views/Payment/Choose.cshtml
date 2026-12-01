@@ -1,0 +1,36 @@
+@model TechRental.Web.Modules.Payment.PaymentSelectionViewModel
+@using TechRental.Web.Domain.Enums
+@{ ViewData["Title"] = Model.Heading; }
+<section class="payment-page container">
+    <div class="section-kicker">THANH TOÁN ĐƠN @Model.Payment.RentalOrder.OrderCode</div>
+    <h1>@Model.Heading</h1>
+    <p>Số tiền cần thanh toán: <strong>@Model.Payment.Amount.ToString("N0")₫</strong></p>
+    @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
+    @if (Model.IsLockedToCurrentMethod)
+    {
+        <div class="alert alert-info">Giao dịch @Model.Payment.Method đang chờ kết quả. Hãy quay lại từ cổng thanh toán để nhận trạng thái thành công hoặc hủy rồi mới đổi phương thức.</div>
+        <form method="post" asp-action="CancelPendingMethod" asp-route-paymentId="@Model.Payment.Id" class="mb-3">
+            @Html.AntiForgeryToken()
+            <button class="btn btn-outline-danger" type="submit">Hủy lần thanh toán và chọn cách khác</button>
+        </form>
+    }
+    <div class="payment-card extension-payment-card"><div><span class="section-kicker">SỐ TIỀN</span><h2>@Model.Payment.Amount.ToString("N0")₫</h2><p>@(Model.Payment.Status == PaymentStatus.Failed ? "Giao dịch trước chưa thành công. Chọn lại cách thanh toán." : "Chọn một phương thức để tiếp tục.")</p></div>
+        <div class="extension-payment-options">
+            @foreach (var option in new[] {
+                (PaymentMethod.VNPay, "VNPay", "Thanh toán qua cổng VNPay"),
+                (PaymentMethod.VietQR, "Quét mã QR ngân hàng", "Chuyển khoản và chờ cửa hàng đối soát"),
+                (PaymentMethod.MoMo, "Ví MoMo", "Thanh toán qua MoMo"),
+                (PaymentMethod.Visa, "Visa / thẻ quốc tế", "Thanh toán qua VNPay"),
+                (PaymentMethod.Cash, "Tiền mặt tại quầy", "Nhân viên ghi nhận khi nhận tiền")
+            }.Where(option => !Model.IsLockedToCurrentMethod || option.Item1 == Model.Payment.Method))
+            {
+                <form method="post" asp-action="ChooseMethod" asp-route-paymentId="@Model.Payment.Id">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="method" value="@option.Item1" />
+                    <button class="payment-option-button" type="submit"><span><strong>@option.Item2</strong><small>@option.Item3</small></span><i class="bi bi-arrow-right"></i></button>
+                </form>
+            }
+        </div>
+    </div>
+    <a class="btn btn-outline-cyan mt-3" asp-controller="Booking" asp-action="OrderCreated" asp-route-id="@Model.Payment.RentalOrderId">Quay lại đơn thuê</a>
+</section>

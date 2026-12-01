@@ -1,0 +1,13 @@
+@model TechRental.Web.Modules.Auth.ProfileViewModel
+@{ ViewData["Title"] = "Hồ sơ khách thuê"; }
+<section class="auth-page profile-page"><div class="auth-card"><div class="section-kicker">HỒ SƠ KHÁCH THUÊ</div><h1>Hoàn thiện hồ sơ</h1><p class="auth-intro">Số điện thoại và CCCD/CMND cần có trước khi đặt thuê.</p>
+    @if (TempData["Success"] is string message) { <div class="alert alert-success">@message</div> }
+    <form asp-action="Profile" method="post" class="auth-form"><div asp-validation-summary="ModelOnly" class="text-danger small"></div>
+        <label asp-for="FullName"></label><input asp-for="FullName" class="form-control" autocomplete="name" /><span asp-validation-for="FullName" class="text-danger small"></span>
+        <label asp-for="PhoneNumber"></label><input asp-for="PhoneNumber" class="form-control" autocomplete="tel" /><span asp-validation-for="PhoneNumber" class="text-danger small"></span>
+        <label asp-for="IdentityCardNumber"></label><input asp-for="IdentityCardNumber" class="form-control" inputmode="numeric" /><span asp-validation-for="IdentityCardNumber" class="text-danger small"></span>
+        <label asp-for="Address"></label><input asp-for="Address" class="form-control" autocomplete="street-address" /><span asp-validation-for="Address" class="text-danger small"></span>
+        <button class="btn btn-cyan w-100 mt-3" type="submit">Lưu hồ sơ <i class="bi bi-check2"></i></button>
+    </form>
+</div><div class="kyc-note"><i class="bi bi-shield-lock"></i><h2>Thông tin được bảo mật</h2><p>Thông tin định danh chỉ được dùng để xác minh người thuê và lập biên bản bàn giao thiết bị.</p><a class="btn btn-outline-cyan mt-3" asp-action="ChangePassword">Đổi mật khẩu</a>@if (User.IsInRole("Customer")){<a class="btn btn-outline-cyan mt-3" asp-controller="Booking" asp-action="MyOrders"><i class="bi bi-box-seam"></i> Xem thiết bị đang thuê &amp; lịch trả</a>}</div></section>
+@section Scripts { <partial name="_ValidationScriptsPartial" /> }

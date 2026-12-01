@@ -1,0 +1,28 @@
+@model TechRental.Web.Modules.Operations.ProductAdminViewModel
+@{
+    ViewData["Title"] = Model.Id.HasValue ? "Sửa thiết bị" : "Thêm thiết bị";
+    Layout = "_AdminLayout";
+    var action = Model.Id.HasValue ? "Edit" : "Create";
+}
+<div class="admin-page-heading"><div><p class="eyebrow">KHO THIẾT BỊ</p><h1>@ViewData["Title"]</h1></div><a class="btn btn-outline-dark" asp-action="Index">← Danh sách</a></div>
+<form asp-action="@action" asp-route-id="@Model.Id" method="post" enctype="multipart/form-data">
+    <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+    <section class="admin-panel product-admin-form">
+        <div class="form-grid">
+            <div><label asp-for="Name" class="form-label">Tên</label><input asp-for="Name" class="form-control"/><span asp-validation-for="Name" class="text-danger"></span></div>
+            <div><label asp-for="Model" class="form-label">Model</label><input asp-for="Model" class="form-control"/><span asp-validation-for="Model" class="text-danger"></span></div>
+            <div><label asp-for="CategoryId" class="form-label">Danh mục</label><select asp-for="CategoryId" asp-items="ViewBag.Categories" class="form-select"><option value="">Chọn danh mục</option></select><span asp-validation-for="CategoryId" class="text-danger"></span></div>
+            <div><label asp-for="ImageUrl" class="form-label">URL ảnh</label><input asp-for="ImageUrl" class="form-control" placeholder="/images/gear.jpg hoặc https://…"/><span asp-validation-for="ImageUrl" class="text-danger"></span></div>
+            <div><label asp-for="ImageFile" class="form-label">Hoặc tải ảnh lên</label><input asp-for="ImageFile" type="file" accept="image/jpeg,image/png,image/webp" class="form-control"/><span asp-validation-for="ImageFile" class="text-danger"></span></div>
+            <div><label asp-for="RentalPricePerDay" class="form-label">Giá thuê/ngày (₫)</label><input asp-for="RentalPricePerDay" class="form-control"/><span asp-validation-for="RentalPricePerDay" class="text-danger"></span></div>
+            <div><label asp-for="DepositAmount" class="form-label">Tiền cọc (₫)</label><input asp-for="DepositAmount" class="form-control"/><span asp-validation-for="DepositAmount" class="text-danger"></span></div>
+            <div><label asp-for="TotalQuantity" class="form-label">Tổng số lượng</label><input asp-for="TotalQuantity" class="form-control"/><span asp-validation-for="TotalQuantity" class="text-danger"></span></div>
+            <div><label asp-for="MaintenanceQuantity" class="form-label">Số đang bảo trì</label><input asp-for="MaintenanceQuantity" class="form-control"/><span asp-validation-for="MaintenanceQuantity" class="text-danger"></span></div>
+        </div>
+        <label asp-for="Description" class="form-label mt-3">Mô tả</label><textarea asp-for="Description" class="form-control" rows="4"></textarea><span asp-validation-for="Description" class="text-danger"></span>
+        <label asp-for="Specifications" class="form-label mt-3">Thông số kỹ thuật</label><textarea asp-for="Specifications" class="form-control" rows="4"></textarea><span asp-validation-for="Specifications" class="text-danger"></span>
+        <label asp-for="AccessoriesText" class="form-label mt-3">Phụ kiện (mỗi dòng: Tên phụ kiện | Số lượng)</label><textarea asp-for="AccessoriesText" class="form-control" rows="3" placeholder="Pin dự phòng | 2&#10;Sạc pin | 1"></textarea><small class="text-muted">Có thể nhập tên đơn giản; nếu bỏ số lượng thì mặc định là 1.</small><span asp-validation-for="AccessoriesText" class="text-danger"></span>
+        <div class="form-check mt-3"><input asp-for="IsActive" class="form-check-input"/><label asp-for="IsActive" class="form-check-label">Hiển thị trên catalog</label></div>
+        <input asp-for="Id" type="hidden"/><button class="btn btn-dark mt-4">Lưu thiết bị</button>@Html.AntiForgeryToken()
+    </section>
+</form>

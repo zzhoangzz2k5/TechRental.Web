@@ -1,0 +1,24 @@
+@model TechRental.Web.Modules.Catalog.ProductCardViewModel
+<article class="product-card">
+    <a class="product-image-link" asp-controller="Catalog" asp-action="Details" asp-route-id="@Model.Id">
+        <img class="product-image" src="@Model.ImageUrl" alt="@Model.Name" loading="lazy" onerror="this.onerror=null;this.src='/images/gear-placeholder.svg';" />
+        <span class="product-category">@Model.CategoryName</span>
+    </a>
+    <div class="product-card-body">
+        <div class="product-rating">
+            <span class="rating-stars"><i class="bi bi-star-fill"></i></span>
+            @if (Model.ReviewCount > 0)
+            {
+                <span>@Model.Rating.ToString("0.0")</span><span class="rating-count">(@Model.ReviewCount đánh giá)</span>
+            }
+            else
+            {
+                <span class="rating-count">Chưa có đánh giá</span>
+            }
+        </div>
+        <h3><a asp-controller="Catalog" asp-action="Details" asp-route-id="@Model.Id">@Model.Name</a></h3>
+        <p class="product-model">@Model.Model</p>
+        <div class="product-price-row"><div><strong>@Model.RentalPricePerDay.ToString("N0")<small>đ</small></strong><span>/ ngày</span></div><span class="deposit-note">Cọc @Model.DepositAmount.ToString("N0")đ</span></div>
+        <a class="product-action" asp-controller="Catalog" asp-action="Details" asp-route-id="@Model.Id">Xem chi tiết <i class="bi bi-arrow-right"></i></a>
+    </div>
+</article>

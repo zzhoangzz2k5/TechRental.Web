@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f9fc" />
+    <title>@ViewData["Title"] · TechRental</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&amp;family=Manrope:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/TechRental.Web.styles.css" asp-append-version="true" />
+</head>
+<body>
+    <div class="announcement-bar"><span><i class="bi bi-stars"></i> Đồ nghề tốt cho những ý tưởng không giới hạn</span><a asp-controller="Catalog" asp-action="Index">Khám phá bộ sưu tập <i class="bi bi-arrow-right"></i></a></div>
+    <header class="site-header">
+        <nav class="main-nav container">
+            <a class="brand-mark" asp-controller="Home" asp-action="Index" aria-label="TechRental trang chủ"><span class="brand-symbol" aria-hidden="true">◉</span><span>tech<span>rental</span><small>GEAR FOR YOUR NEXT IDEA</small></span></a>
+            @if (!User.IsInRole("Admin") && !User.IsInRole("Staff")) { <div class="mobile-cart-action">@await Component.InvokeAsync("CartCount")</div> }
+            <button class="mobile-menu-button" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavLinks" aria-controls="mainNavLinks" aria-expanded="false" aria-label="Mở menu"><i class="bi bi-list"></i></button>
+            <div class="nav-links collapse" id="mainNavLinks">
+                <a asp-controller="Home" asp-action="Index">Trang chủ</a>
+                <a asp-controller="Catalog" asp-action="Index">Thiết bị</a>
+                @if (User.IsInRole("Customer")) { <a asp-controller="Booking" asp-action="MyOrders">Đơn thuê của tôi</a> }
+                <a asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Cách thuê</a>
+                <a asp-controller="Home" asp-action="Index" asp-fragment="footer">Liên hệ</a>
+                <div class="mobile-nav-actions">
+                    @if (User.Identity?.IsAuthenticated == true)
+                    {
+                        <a class="nav-login" asp-controller="Auth" asp-action="Profile">@User.Identity.Name · Hồ sơ</a>
+                    @if (User.IsInRole("Customer")) { <a class="nav-login" asp-controller="Booking" asp-action="MyOrders">Đơn thuê của tôi</a> }
+                        @if (User.IsInRole("Admin") || User.IsInRole("Staff")) { <a class="nav-login" asp-controller="AdminDashboard" asp-action="Index">Quản trị</a> }
+                        <form asp-controller="Auth" asp-action="Logout" method="post"><button class="btn btn-cyan btn-nav" type="submit">Đăng xuất</button></form>
+                    }
+                    else
+                    {
+                        <a class="nav-login" asp-controller="Auth" asp-action="Login">Đăng nhập</a>
+                        <a class="btn btn-cyan btn-nav" asp-controller="Auth" asp-action="Register">Tạo tài khoản <i class="bi bi-arrow-up-right"></i></a>
+                    }
+                </div>
+            </div>
+            <div class="desktop-nav-actions">
+                @if (User.Identity?.IsAuthenticated == true)
+                {
+                    <a class="nav-login" asp-controller="Auth" asp-action="Profile">@User.Identity.Name</a>
+                    @if (User.IsInRole("Customer")) { <a class="btn btn-outline-cyan btn-nav" asp-controller="Booking" asp-action="MyOrders">Đơn thuê</a> }
+                    @if (User.IsInRole("Admin") || User.IsInRole("Staff")) { <a class="btn btn-outline-cyan btn-nav" asp-controller="AdminDashboard" asp-action="Index">Quản trị</a> }
+                    <form asp-controller="Auth" asp-action="Logout" method="post"><button class="nav-login nav-logout" type="submit">Đăng xuất</button></form>
+                }
+                else
+                {
+                    <a class="nav-login" asp-controller="Auth" asp-action="Login">Đăng nhập</a>
+                    <a class="btn btn-cyan btn-nav" asp-controller="Auth" asp-action="Register">Bắt đầu thuê <i class="bi bi-arrow-up-right"></i></a>
+                }
+                @if (!User.IsInRole("Admin") && !User.IsInRole("Staff")) { @await Component.InvokeAsync("CartCount") }
+            </div>
+        </nav>
+    </header>
+    <main role="main">
+        @RenderBody()
+    </main>
+    <footer class="site-footer" id="footer">
+        <div class="container footer-main">
+            <div class="footer-brand"><a class="brand-mark" asp-controller="Home" asp-action="Index"><span class="brand-symbol" aria-hidden="true">◉</span><span>tech<span>rental</span><small>GEAR FOR YOUR NEXT IDEA</small></span></a><p>Thuê thiết bị công nghệ chuyên nghiệp, để bạn tập trung vào điều mình muốn tạo ra.</p></div>
+            <div class="footer-column"><strong>Khám phá</strong><a asp-controller="Catalog" asp-action="Index">Tất cả thiết bị</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="máy ảnh">Máy ảnh &amp; ống kính</a><a asp-controller="Catalog" asp-action="Index" asp-route-q="flycam">Flycam &amp; gimbal</a></div>
+            <div class="footer-column"><strong>Hỗ trợ</strong><a asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Hướng dẫn thuê</a><a asp-controller="Home" asp-action="DepositPolicy">Chính sách đặt cọc</a><a asp-controller="Home" asp-action="Faq">Câu hỏi thường gặp</a></div>
+            <div class="footer-contact"><strong>Cần tư vấn chọn gear?</strong><p>Đội ngũ TechRental sẵn sàng giúp bạn chọn thiết bị phù hợp.</p><a href="mailto:hello@techrental.vn"><i class="bi bi-envelope"></i> hello@techrental.vn</a></div>
+        </div>
+        <div class="container footer-bottom"><span>© @TechRental.Web.Domain.VietnamClock.Now.Year TechRental. Thiết bị tốt, ý tưởng bay xa.</span><span><i class="bi bi-shield-lock"></i> Thanh toán và thông tin được bảo vệ</span></div>
+    </footer>
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/js/site.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>
