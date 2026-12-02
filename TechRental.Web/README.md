@@ -2,11 +2,11 @@
 
 **Sơ đồ kỹ thuật và hướng dẫn lần theo code:** [Bộ tài liệu kiến trúc TechRental](../docs/architecture/README.md) — gồm kiến trúc, Use Case, ERD, Activity, Sequence, State Machine, sơ đồ lớp và cách xem dữ liệu trong SQL Server.
 
-ASP.NET Core MVC / .NET 8 application for renting cameras, lenses, drones, laptops, gimbals, and projectors. Open `TechRental.sln` in Visual Studio 2022 and set `TechRental.Web` as the startup project.
+ASP.NET Core MVC / .NET 10 application for renting cameras, lenses, drones, laptops, gimbals, and projectors. Open `TechRental.sln` in Visual Studio and set `TechRental.Web` as the startup project.
 
 ## First local run
 
-1. Install the .NET 8 SDK and SQL Server LocalDB (Visual Studio Installer → Data storage and processing → SQL Server Express LocalDB).
+1. Install the .NET 10 SDK and SQL Server LocalDB (Visual Studio Installer → Data storage and processing → SQL Server Express LocalDB).
 2. The app uses `(localdb)\\MSSQLLocalDB` by default and applies checked-in EF migrations on startup. For another SQL Server, set `ConnectionStrings:DefaultConnection` with User Secrets.
 3. Before the first run, open a terminal in the `TechRental.Web` folder and configure a local Admin login:
 

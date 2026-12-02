@@ -7,7 +7,7 @@ flowchart LR
     customer[Khách thuê]
     staff[Nhân viên]
     admin[Quản trị viên]
-    app[TechRental.Web<br/>ASP.NET Core MVC .NET 8]
+    app[TechRental.Web<br/>ASP.NET Core MVC .NET 10]
     sql[(SQL Server / LocalDB<br/>TechRentalDb)]
     vnpay[VNPay<br/>Visa qua VNPay]
     momo[MoMo]
