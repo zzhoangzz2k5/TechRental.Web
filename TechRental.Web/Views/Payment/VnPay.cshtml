@@ -1,0 +1,36 @@
+@model TechRental.Web.Modules.Payment.VnPayPaymentViewModel
+@using TechRental.Web.Domain.Enums
+@{
+    var isVisa = Model.Method == PaymentMethod.Visa;
+    ViewData["Title"] = isVisa ? "Thanh toán Visa / thẻ quốc tế" : "Thanh toán VNPay";
+}
+<section class="payment-page container">
+    <div class="section-kicker">THANH TOÁN QUA CỔNG VNPAY</div>
+    <h1>@(isVisa ? "Thanh toán Visa / thẻ quốc tế qua VNPay" : "Thanh toán VNPay")</h1>
+    <p>Đơn <strong>@Model.OrderCode</strong> đang chờ thanh toán.</p>
+    @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning mb-3">@paymentError</div> }
+    @if (Model.PaymentDeadlineUtc.HasValue)
+    {
+        <div class="alert alert-info mb-3" data-payment-deadline-utc="@Model.PaymentDeadlineUtc.Value.ToString("O")" data-payment-actions="#openVnPayGatewayBtn, #confirmCustomerPaidBtn, #switchMethodBtn">
+            <i class="bi bi-clock-history"></i> Vui lòng thanh toán trước <strong>@TechRental.Web.Domain.VietnamClock.FromUtc(Model.PaymentDeadlineUtc.Value).ToString("HH:mm dd/MM/yyyy")</strong> · Còn lại: <strong data-countdown-text>--:--</strong>
+        </div>
+    }
+    <div class="cash-instruction">
+        <span><i class="bi bi-credit-card-2-front"></i></span>
+        <div>
+            <h2>Thanh toán qua cổng VNPay</h2>
+            <p>Mở cổng thanh toán VNPay để thanh toán. Nếu không thanh toán trực tiếp được (môi trường Sandbox), bấm <strong>“Tôi đã thanh toán”</strong> bên dưới để cửa hàng kiểm tra và xác nhận đơn.</p>
+            <strong>Số tiền cần thanh toán: @Model.Amount.ToString("N0")đ</strong>
+            <div class="mt-2"><a id="openVnPayGatewayBtn" class="btn btn-outline-cyan" href="@Model.GatewayUrl" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> Mở cổng thanh toán VNPay Sandbox</a></div>
+            <p class="mt-2 mb-0 small">Thẻ test Sandbox: chọn Thẻ nội địa → NCB · số thẻ 9704198526191432198 · NGUYEN VAN A · 07/15 · OTP 123456.</p>
+        </div>
+    </div>
+    <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+        <form method="post" asp-controller="Payment" asp-action="ConfirmCustomerPaidSubmitted" asp-route-paymentId="@Model.PaymentId" class="d-inline">@Html.AntiForgeryToken()<button id="confirmCustomerPaidBtn" type="submit" class="btn btn-cyan">Tôi đã thanh toán · xem đơn thuê <i class="bi bi-arrow-right"></i></button></form>
+        <a id="switchMethodBtn" class="btn btn-outline-cyan" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@Model.PaymentId">Thanh toán bằng cách khác</a>
+        @if (Model.Type == PaymentType.RentalAndDeposit)
+        {
+            <form method="post" asp-controller="Booking" asp-action="RestorePendingOrderToCart" asp-route-orderId="@Model.OrderId" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-cyan">Quay lại giỏ thuê để chỉnh sửa</button></form>
+        }
+    </div>
+</section>

@@ -17,17 +17,15 @@ public sealed class PaymentController : Controller
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly VnPayService _vnPayService;
     private readonly VietQrService _vietQrService;
-    private readonly MomoService _momoService;
     private readonly OrderExpirationService _expirationService;
     private readonly RentalPolicyOptions _policy;
 
-    public PaymentController(ApplicationDbContext db, UserManager<ApplicationUser> userManager, VnPayService vnPayService, VietQrService vietQrService, MomoService momoService, OrderExpirationService expirationService, IOptions<RentalPolicyOptions> policyOptions)
+    public PaymentController(ApplicationDbContext db, UserManager<ApplicationUser> userManager, VnPayService vnPayService, VietQrService vietQrService, OrderExpirationService expirationService, IOptions<RentalPolicyOptions> policyOptions)
     {
         _db = db;
         _userManager = userManager;
         _vnPayService = vnPayService;
         _vietQrService = vietQrService;
-        _momoService = momoService;
         _expirationService = expirationService;
         _policy = policyOptions.Value;
     }
@@ -72,13 +70,19 @@ public sealed class PaymentController : Controller
             switch (payment.Method)
             {
                 case PaymentMethod.VNPay:
-                    return Redirect(await _vnPayService.CreatePaymentUrlAsync(payment.Id, userId, Request, null, cancellationToken));
                 case PaymentMethod.Visa:
-                    return Redirect(await _vnPayService.CreatePaymentUrlAsync(payment.Id, userId, Request, "INTCARD", cancellationToken));
-                case PaymentMethod.MoMo:
-                    return Redirect(await _momoService.CreatePaymentUrlAsync(payment.Id, userId,
-                        _momoService.BuildCallbackUrl(Request),
-                        _momoService.BuildCallbackUrl(Request, ipn: true), cancellationToken));
+                    var gatewayUrl = await _vnPayService.CreatePaymentUrlAsync(payment.Id, userId, Request, payment.Method == PaymentMethod.Visa ? "INTCARD" : null, cancellationToken);
+                    return View("VnPay", new VnPayPaymentViewModel
+                    {
+                        OrderId = orderId,
+                        PaymentId = payment.Id,
+                        OrderCode = payment.RentalOrder.OrderCode,
+                        Amount = payment.Amount,
+                        Method = payment.Method,
+                        Type = payment.Type,
+                        GatewayUrl = gatewayUrl,
+                        PaymentDeadlineUtc = payment.Type == PaymentType.RentalAndDeposit ? _policy.GetPaymentDeadlineUtc(payment.RentalOrder) : null
+                    });
                 case PaymentMethod.VietQR:
                     var model = _vietQrService.CreatePaymentCode(orderId, payment.RentalOrder.OrderCode, payment.Amount, payment.Id);
                     model.PaymentDeadlineUtc = payment.Type == PaymentType.RentalAndDeposit ? _policy.GetPaymentDeadlineUtc(payment.RentalOrder) : null;
@@ -99,7 +103,7 @@ public sealed class PaymentController : Controller
                         PaymentDeadlineUtc = payment.Type == PaymentType.RentalAndDeposit ? _policy.GetPaymentDeadlineUtc(payment.RentalOrder) : null
                     });
                 default:
-                    return BadRequest("Phương thức thanh toán không hợp lệ.");
+                    throw new InvalidOperationException("Phương thức thanh toán này không còn được hỗ trợ. Vui lòng chọn phương thức khác.");
             }
         }
         catch (InvalidOperationException exception)
@@ -154,7 +158,7 @@ public sealed class PaymentController : Controller
     [Authorize(Roles = "Customer"), HttpPost("chon/{paymentId:int}"), ValidateAntiForgeryToken]
     public async Task<IActionResult> ChooseMethod(int paymentId, PaymentMethod method, CancellationToken cancellationToken)
     {
-        if (method is not (PaymentMethod.VNPay or PaymentMethod.VietQR or PaymentMethod.MoMo or PaymentMethod.Visa or PaymentMethod.Cash)) return BadRequest("Phương thức thanh toán không hợp lệ.");
+        if (method is not (PaymentMethod.VNPay or PaymentMethod.VietQR or PaymentMethod.Visa or PaymentMethod.Cash)) return BadRequest("Phương thức thanh toán không hợp lệ.");
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
@@ -167,6 +171,31 @@ public sealed class PaymentController : Controller
 
         var targetPaymentId = await SwitchPaymentMethodAsync(payment, method, cancellationToken);
         return RedirectToAction(nameof(StartTransaction), new { paymentId = targetPaymentId });
+    }
+
+    [Authorize(Roles = "Customer"), HttpPost("da-thanh-toan/{paymentId:int}"), ValidateAntiForgeryToken]
+    public async Task<IActionResult> ConfirmCustomerPaidSubmitted(int paymentId, CancellationToken cancellationToken)
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user is null) return Challenge();
+        var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder).ThenInclude(order => order.PaymentTransactions)
+            .SingleOrDefaultAsync(p => p.Id == paymentId && p.RentalOrder.UserId == user.Id
+                && ((p.Type == PaymentType.RentalAndDeposit && p.RentalOrder.Status == OrderStatus.Pending)
+                    || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
+                && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
+        if (payment is null) return RedirectToAction("MyOrders", "Booking");
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
+
+        if (payment.Status == PaymentStatus.Failed
+            && !payment.RentalOrder.PaymentTransactions.Any(other => other.Type == payment.Type && other.Id > payment.Id))
+        {
+            payment.Status = PaymentStatus.Pending;
+            payment.CompletedAtUtc = null;
+        }
+        payment.ProviderTransactionCode = "CUSTOMER-REPORTED-PAID";
+        await _db.SaveChangesAsync(cancellationToken);
+        TempData["Success"] = $"Đã ghi nhận thông báo đã thanh toán cho đơn {payment.RentalOrder.OrderCode}. Cửa hàng sẽ kiểm tra và xác nhận đơn thuê sớm nhất.";
+        return RedirectToAction("MyOrders", "Booking");
     }
 
     [Authorize(Roles = "Customer"), HttpPost("chon/{paymentId:int}/huy"), ValidateAntiForgeryToken]
@@ -201,7 +230,7 @@ public sealed class PaymentController : Controller
     [Authorize(Roles = "Customer"), HttpPost("gia-han/{paymentId:int}"), ValidateAntiForgeryToken]
     public async Task<IActionResult> PayExtension(int paymentId, PaymentMethod method, CancellationToken cancellationToken)
     {
-        if (method is not (PaymentMethod.VNPay or PaymentMethod.VietQR or PaymentMethod.MoMo or PaymentMethod.Visa or PaymentMethod.Cash)) return BadRequest("Phương thức thanh toán không hợp lệ.");
+        if (method is not (PaymentMethod.VNPay or PaymentMethod.VietQR or PaymentMethod.Visa or PaymentMethod.Cash)) return BadRequest("Phương thức thanh toán không hợp lệ.");
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(p => p.RentalOrder)
@@ -292,54 +321,6 @@ public sealed class PaymentController : Controller
         return RedirectAfterPaymentCallback(result.IsPaid, result.IsExtensionPayment, result.OrderId.Value, result.PaymentId);
     }
 
-    [AllowAnonymous, HttpGet("momo-return")]
-    public async Task<IActionResult> MomoReturn(CancellationToken cancellationToken)
-    {
-        var reference = Request.Query["orderId"].ToString();
-        if (string.IsNullOrWhiteSpace(reference)) return RedirectToAction("Index", "Home");
-        var payment = await _db.PaymentTransactions.AsNoTracking().Include(p => p.RentalOrder)
-            .SingleOrDefaultAsync(p => p.MerchantReference == reference, cancellationToken);
-        if (payment is null) return RedirectToAction("Index", "Home");
-        var isPaid = payment.Status == PaymentStatus.Succeeded;
-        try
-        {
-            if (long.TryParse(Request.Query["amount"], out var amount)
-                && long.TryParse(Request.Query["transId"], out var transactionId)
-                && long.TryParse(Request.Query["responseTime"], out var responseTime)
-                && int.TryParse(Request.Query["resultCode"], out var resultCode))
-            {
-                var notification = new MomoNotification
-                {
-                    PartnerCode = Request.Query["partnerCode"].ToString(),
-                    OrderId = reference,
-                    RequestId = Request.Query["requestId"].ToString(),
-                    Amount = amount,
-                    OrderInfo = Request.Query["orderInfo"].ToString(),
-                    OrderType = Request.Query["orderType"].ToString(),
-                    TransId = transactionId,
-                    ResultCode = resultCode,
-                    Message = Request.Query["message"].ToString(),
-                    PayType = Request.Query["payType"].ToString(),
-                    ResponseTime = responseTime,
-                    ExtraData = Request.Query["extraData"].ToString(),
-                    Signature = Request.Query["signature"].ToString()
-                };
-                var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
-                isPaid = accepted && resultCode == 0;
-            }
-        }
-        catch (InvalidOperationException exception)
-        {
-            TempData["PaymentError"] = exception.Message;
-            return RedirectToAction("Index", "Home");
-        }
-        if (!isPaid)
-        {
-            TempData["PaymentError"] = "Bạn đã hủy hoặc chưa hoàn tất thanh toán MoMo. Bạn có thể chọn phương thức thanh toán khác bên dưới.";
-        }
-        return RedirectAfterPaymentCallback(isPaid, payment.Type == PaymentType.Extension, payment.RentalOrderId, payment.Id);
-    }
-
     private IActionResult RedirectAfterPaymentCallback(bool isPaid, bool isExtension, int orderId, int? paymentId)
     {
         if (!isPaid && paymentId.HasValue)
@@ -360,22 +341,6 @@ public sealed class PaymentController : Controller
         return User.Identity?.IsAuthenticated == true
             ? RedirectToAction("OrderCreated", "Booking", new { id = orderId })
             : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("OrderCreated", "Booking", new { id = orderId }) });
-    }
-
-    [AllowAnonymous, HttpPost("momo-ipn")]
-    public async Task<IActionResult> MomoIpn([FromBody] MomoNotification? notification, CancellationToken cancellationToken)
-    {
-        if (notification is null || string.IsNullOrWhiteSpace(notification.Signature))
-            return BadRequest(new { message = "Invalid notification" });
-        try
-        {
-            var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
-            return accepted ? NoContent() : BadRequest(new { message = "Invalid notification" });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return StatusCode(503, new { message = exception.Message });
-        }
     }
 
     [AllowAnonymous, HttpGet("vnpay-ipn")]

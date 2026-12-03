@@ -172,7 +172,7 @@ public sealed class BookingController : Controller
     public async Task<IActionResult> Checkout(CheckoutViewModel model, CancellationToken cancellationToken)
     {
         model.Cart = await _cartService.GetCartAsync(cancellationToken);
-        if (!Enum.IsDefined(model.DepositOption) || !Enum.IsDefined(model.PaymentMethod))
+        if (!Enum.IsDefined(model.DepositOption) || model.PaymentMethod is not (PaymentMethod.VNPay or PaymentMethod.Visa or PaymentMethod.VietQR or PaymentMethod.Cash))
         {
             ModelState.AddModelError(string.Empty, "Hình thức đặt cọc hoặc thanh toán không hợp lệ.");
         }

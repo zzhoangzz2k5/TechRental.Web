@@ -27,7 +27,6 @@
             @foreach (var option in new[] {
                 (PaymentMethod.VNPay, "VNPay", "Thanh toán qua cổng VNPay"),
                 (PaymentMethod.VietQR, "Quét mã QR ngân hàng", "Chuyển khoản và chờ cửa hàng đối soát"),
-                (PaymentMethod.MoMo, "Ví MoMo", "Thanh toán qua MoMo"),
                 (PaymentMethod.Visa, "Visa / thẻ quốc tế", "Thanh toán qua VNPay"),
                 (PaymentMethod.Cash, "Tiền mặt tại quầy", "Nhân viên ghi nhận khi nhận tiền")
             })
@@ -42,6 +41,10 @@
     </div>
     <div class="d-flex flex-wrap gap-2 mt-3">
         <a class="btn btn-outline-cyan" asp-controller="Booking" asp-action="OrderCreated" asp-route-id="@Model.Payment.RentalOrderId">Quay lại đơn thuê</a>
+        @if (Model.Payment.Method is PaymentMethod.VNPay or PaymentMethod.Visa)
+        {
+            <form method="post" asp-controller="Payment" asp-action="ConfirmCustomerPaidSubmitted" asp-route-paymentId="@Model.Payment.Id" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-cyan">Tôi đã thanh toán · xem đơn thuê</button></form>
+        }
         @if (showDeadline)
         {
             <form method="post" asp-controller="Booking" asp-action="RestorePendingOrderToCart" asp-route-orderId="@Model.Payment.RentalOrderId" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-cyan">Quay lại giỏ thuê để chỉnh sửa</button></form>
