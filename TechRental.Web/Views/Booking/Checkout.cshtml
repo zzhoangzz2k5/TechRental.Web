@@ -24,7 +24,7 @@
             </section>
         </div><aside class="checkout-summary"><div class="section-kicker">ĐƠN THUÊ CỦA BẠN</div><div class="checkout-items">@foreach (var item in Model.Cart.Items) { <div><span>@item.Name <small>×@item.Quantity</small></span><strong>@item.RentalPricePerDay.ToString("N0")đ/ngày</strong></div> }</div>
             <div class="summary-line"><span>Số ngày</span><strong id="quoteDays">—</strong></div><div class="summary-line"><span>Tiền thuê</span><strong id="quoteSubtotal">—</strong></div><div class="summary-line discount-line"><span>Ưu đãi</span><strong id="quoteDiscount">—</strong></div><div class="summary-line"><span id="depositLabel">Tiền cọc</span><strong id="quoteDeposit">—</strong></div><div class="summary-total"><span>Thanh toán online</span><strong id="quoteDue">—</strong></div>
-            <p class="checkout-legal"><i class="bi bi-shield-check"></i> Bằng cách đặt thuê, bạn đồng ý đối chiếu thiết bị và phụ kiện khi giao nhận.</p><button class="btn btn-cyan w-100" type="submit">Tạo đơn thuê <i class="bi bi-arrow-right"></i></button><a class="checkout-back" asp-action="Cart">Quay lại giỏ thuê</a>
+            <p class="checkout-legal"><i class="bi bi-shield-check"></i> Bằng cách đặt thuê, bạn đồng ý đối chiếu thiết bị và phụ kiện khi giao nhận.</p><button class="btn btn-cyan w-100" type="submit">Tạo đơn &amp; thanh toán <i class="bi bi-arrow-right"></i></button><a class="checkout-back" asp-action="Cart">Quay lại giỏ thuê</a>
         </aside></div>
     </form>
 </section>

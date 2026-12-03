@@ -22,14 +22,6 @@
         </div>
     }
     @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
-    @if (Model.IsLockedToCurrentMethod)
-    {
-        <div class="alert alert-info">Giao dịch @Model.Payment.Method đang chờ kết quả. Hãy quay lại từ cổng thanh toán để nhận trạng thái thành công hoặc hủy rồi mới đổi phương thức.</div>
-        <form method="post" asp-action="CancelPendingMethod" asp-route-paymentId="@Model.Payment.Id" class="mb-3">
-            @Html.AntiForgeryToken()
-            <button class="btn btn-outline-danger" type="submit">Hủy lần thanh toán và chọn cách khác</button>
-        </form>
-    }
     <div class="payment-card extension-payment-card"><div><span class="section-kicker">SỐ TIỀN</span><h2>@Model.Payment.Amount.ToString("N0")₫</h2><p>@(Model.Payment.Status == PaymentStatus.Failed ? "Giao dịch trước chưa thành công. Chọn lại cách thanh toán." : "Chọn một phương thức để tiếp tục.")</p></div>
         <div class="extension-payment-options">
             @foreach (var option in new[] {
@@ -38,7 +30,7 @@
                 (PaymentMethod.MoMo, "Ví MoMo", "Thanh toán qua MoMo"),
                 (PaymentMethod.Visa, "Visa / thẻ quốc tế", "Thanh toán qua VNPay"),
                 (PaymentMethod.Cash, "Tiền mặt tại quầy", "Nhân viên ghi nhận khi nhận tiền")
-            }.Where(option => !Model.IsLockedToCurrentMethod || option.Item1 == Model.Payment.Method))
+            })
             {
                 <form method="post" asp-action="ChooseMethod" asp-route-paymentId="@Model.Payment.Id">
                     @Html.AntiForgeryToken()
@@ -48,5 +40,11 @@
             }
         </div>
     </div>
-    <a class="btn btn-outline-cyan mt-3" asp-controller="Booking" asp-action="OrderCreated" asp-route-id="@Model.Payment.RentalOrderId">Quay lại đơn thuê</a>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+        <a class="btn btn-outline-cyan" asp-controller="Booking" asp-action="OrderCreated" asp-route-id="@Model.Payment.RentalOrderId">Quay lại đơn thuê</a>
+        @if (showDeadline)
+        {
+            <form method="post" asp-controller="Booking" asp-action="RestorePendingOrderToCart" asp-route-orderId="@Model.Payment.RentalOrderId" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-cyan">Quay lại giỏ thuê để chỉnh sửa</button></form>
+        }
+    </div>
 </section>

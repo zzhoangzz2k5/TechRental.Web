@@ -1,9 +1,36 @@
 @model TechRental.Web.Modules.Booking.CartViewModel
+@using TechRental.Web.Domain
+@using TechRental.Web.Domain.Enums
 @{ ViewData["Title"] = "Giỏ thuê thiết bị"; }
 <section class="cart-page container">
     <div class="cart-page-heading"><div class="section-kicker">GOM GEAR CHO DỰ ÁN</div><h1>Giỏ thuê của bạn</h1><p>@(Model.StartDate.HasValue && Model.EndDate.HasValue ? $"Ngày thuê đang chọn: {Model.StartDate:dd/MM/yyyy} - {Model.EndDate:dd/MM/yyyy}. Bạn có thể đổi ở bước thanh toán." : "Ngày nhận và ngày trả sẽ được chọn ở bước tiếp theo.")</p></div>
     @if (TempData["Success"] is string success) { <div class="alert alert-success">@success</div> }
     @if (TempData["Error"] is string error) { <div class="alert alert-warning">@error</div> }
+    @if (Model.PendingUnpaidOrders.Count > 0)
+    {
+        <div class="alert alert-warning mb-4">
+            <div class="fw-bold mb-1"><i class="bi bi-hourglass-split"></i> Bạn đang có đơn chờ thanh toán</div>
+            <p class="mb-2 small">Khi bạn tạo đơn thuê, thiết bị đã được chuyển từ giỏ sang đơn chờ để giữ lịch trong 60 phút. Bạn có thể thanh toán tiếp hoặc đưa lại về giỏ để chỉnh sửa.</p>
+            @foreach (var pending in Model.PendingUnpaidOrders)
+            {
+                var deadlineVn = VietnamClock.FromUtc(pending.PaymentDeadlineUtc);
+                <div class="border-top pt-2 mt-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div>
+                        <div><strong>@pending.OrderCode</strong> · @pending.ItemsSummary</div>
+                        <small class="text-muted">Ngày thuê: @pending.StartDate.ToString("dd/MM/yyyy") – @pending.EndDate.ToString("dd/MM/yyyy") · Cần thanh toán: <strong>@pending.InitialPaymentAmount.ToString("N0")đ</strong></small>
+                        <div class="small mt-1" data-payment-deadline-utc="@pending.PaymentDeadlineUtc.ToString("O")">
+                            <i class="bi bi-clock-history"></i> Hạn thanh toán: <strong>@deadlineVn.ToString("HH:mm dd/MM/yyyy")</strong> · Còn lại: <strong data-countdown-text>--:--</strong>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <a class="btn btn-cyan btn-sm" asp-controller="Payment" asp-action="@(pending.InitialPaymentStatus == PaymentStatus.Pending ? "StartTransaction" : "Choose")" asp-route-paymentId="@pending.InitialPaymentId">Tiếp tục thanh toán</a>
+                        <a class="btn btn-outline-cyan btn-sm" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@pending.InitialPaymentId">Thanh toán bằng cách khác</a>
+                        <form method="post" asp-action="RestorePendingOrderToCart" asp-route-orderId="@pending.OrderId" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-cyan btn-sm">Đưa lại vào giỏ để chỉnh sửa</button></form>
+                    </div>
+                </div>
+            }
+        </div>
+    }
     @if (Model.Items.Count == 0)
     {
         <div class="empty-state"><i class="bi bi-bag"></i><h3>Giỏ thuê đang trống</h3><p>Chọn thiết bị phù hợp với dự án của bạn để bắt đầu.</p><a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Khám phá thiết bị</a></div>

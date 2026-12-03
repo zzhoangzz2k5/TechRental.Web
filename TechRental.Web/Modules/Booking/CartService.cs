@@ -98,6 +98,90 @@ public sealed class CartService
         SaveLines(lines);
     }
 
+    public async Task<(int RestoredCount, IReadOnlyList<string> Warnings)> RestoreFromOrderAsync(
+        IReadOnlyCollection<(int ProductId, string ProductName, int Quantity)> orderItems,
+        DateTime startDate,
+        DateTime endDate,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is null) return (0, []);
+
+        var start = startDate.Date;
+        var end = endDate.Date;
+        var hasValidRange = start >= VietnamClock.Today && end >= start && (end - start).Days <= 89;
+        (DateTime StartDate, DateTime EndDate)? range = hasValidRange ? (start, end) : null;
+
+        var items = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+        var warnings = new List<string>();
+        var restoredCount = 0;
+
+        foreach (var (productId, productName, requestedQty) in orderItems)
+        {
+            var product = await _db.Products.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == productId && item.IsActive, cancellationToken);
+            if (product is null)
+            {
+                warnings.Add($"{productName}: thiết bị không còn hoạt động.");
+                continue;
+            }
+
+            var available = range.HasValue
+                ? (await _availabilityService.CheckAsync(productId, 1, range.Value.StartDate, range.Value.EndDate, cancellationToken)).AvailableQuantity
+                : Math.Max(0, product.TotalQuantity - product.MaintenanceQuantity);
+
+            var maxAllowed = Math.Min(10, available);
+            if (maxAllowed <= 0)
+            {
+                warnings.Add($"{product.Name}: hiện không còn lịch khả dụng trong khoảng ngày đã chọn (có thể do đơn chờ khác đang giữ lịch).");
+                continue;
+            }
+
+            var existing = items.SingleOrDefault(item => item.ProductId == productId);
+            var desired = (existing?.Quantity ?? 0) + requestedQty;
+            var targetQuantity = Math.Min(maxAllowed, Math.Max(1, desired));
+
+            if (existing is null)
+            {
+                existing = new CartItem
+                {
+                    UserId = userId,
+                    ProductId = productId,
+                    Quantity = targetQuantity,
+                    StartDate = range?.StartDate,
+                    EndDate = range?.EndDate,
+                    UpdatedAtUtc = DateTime.UtcNow
+                };
+                _db.CartItems.Add(existing);
+                items.Add(existing);
+            }
+            else
+            {
+                existing.Quantity = targetQuantity;
+                existing.UpdatedAtUtc = DateTime.UtcNow;
+            }
+
+            restoredCount++;
+            if (targetQuantity < desired)
+            {
+                warnings.Add($"{product.Name}: đã đưa {targetQuantity} chiếc vào giỏ (giới hạn khả dụng hiện tại là {available} chiếc).");
+            }
+        }
+
+        if (range.HasValue && items.Count > 0)
+        {
+            foreach (var item in items)
+            {
+                item.StartDate = range.Value.StartDate;
+                item.EndDate = range.Value.EndDate;
+                item.UpdatedAtUtc = DateTime.UtcNow;
+            }
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return (restoredCount, warnings);
+    }
+
     public async Task UpdateQuantityAsync(int productId, int quantity, CancellationToken cancellationToken = default)
     {
         if (quantity is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Số lượng phải từ 1 đến 10.");

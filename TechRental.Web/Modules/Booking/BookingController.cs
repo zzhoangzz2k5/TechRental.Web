@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Entities;
 using TechRental.Web.Domain.Enums;
@@ -18,8 +19,9 @@ public sealed class BookingController : Controller
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly ExtendRentalService _extendRentalService;
     private readonly OrderExpirationService _expirationService;
+    private readonly RentalPolicyOptions _policy;
 
-    public BookingController(CartService cartService, OrderService orderService, ApplicationDbContext db, UserManager<ApplicationUser> userManager, ExtendRentalService extendRentalService, OrderExpirationService expirationService)
+    public BookingController(CartService cartService, OrderService orderService, ApplicationDbContext db, UserManager<ApplicationUser> userManager, ExtendRentalService extendRentalService, OrderExpirationService expirationService, IOptions<RentalPolicyOptions> policyOptions)
     {
         _cartService = cartService;
         _orderService = orderService;
@@ -27,13 +29,60 @@ public sealed class BookingController : Controller
         _userManager = userManager;
         _extendRentalService = extendRentalService;
         _expirationService = expirationService;
+        _policy = policyOptions.Value;
     }
 
     [HttpGet("")]
     public async Task<IActionResult> Cart(CancellationToken cancellationToken)
     {
         if (IsInternalAccount) return RedirectToAction("Index", "Catalog");
-        return View(await _cartService.GetCartAsync(cancellationToken));
+        var cart = await _cartService.GetCartAsync(cancellationToken);
+        if (User.Identity?.IsAuthenticated == true && User.IsInRole("Customer"))
+        {
+            var user = await _userManager.GetUserAsync(User);
+            if (user is not null)
+            {
+                await _expirationService.CancelExpiredOrdersAsync(cancellationToken);
+                var pendingOrders = await _db.RentalOrders.AsNoTracking()
+                    .Where(order => order.UserId == user.Id
+                        && order.Status == OrderStatus.Pending
+                        && !order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
+                    .Include(order => order.Details).ThenInclude(detail => detail.Product)
+                    .Include(order => order.PaymentTransactions)
+                    .OrderByDescending(order => order.CreatedAtUtc)
+                    .ToListAsync(cancellationToken);
+
+                cart.PendingUnpaidOrders = pendingOrders
+                    .Select(order =>
+                    {
+                        var initialPayment = order.PaymentTransactions
+                            .Where(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed)
+                            .OrderByDescending(payment => payment.Status == PaymentStatus.Pending)
+                            .ThenByDescending(payment => payment.Id)
+                            .FirstOrDefault();
+                        if (initialPayment is null) return null;
+
+                        return new PendingUnpaidOrderViewModel
+                        {
+                            OrderId = order.Id,
+                            OrderCode = order.OrderCode,
+                            StartDate = order.StartDate,
+                            EndDate = order.EndDate,
+                            TotalAmount = order.TotalAmount,
+                            InitialPaymentId = initialPayment.Id,
+                            InitialPaymentAmount = initialPayment.Amount,
+                            InitialPaymentMethod = initialPayment.Method,
+                            InitialPaymentStatus = initialPayment.Status,
+                            PaymentDeadlineUtc = _policy.GetPaymentDeadlineUtc(order),
+                            ItemsSummary = string.Join(", ", order.Details.Select(detail => $"{detail.Product.Name} ×{detail.Quantity}"))
+                        };
+                    })
+                    .Where(item => item is not null)
+                    .Cast<PendingUnpaidOrderViewModel>()
+                    .ToList();
+            }
+        }
+        return View(cart);
     }
 
     [HttpPost("them"), ValidateAntiForgeryToken]
@@ -142,6 +191,13 @@ public sealed class BookingController : Controller
         try
         {
             var order = await _orderService.CreateAsync(user.Id, model, cancellationToken);
+            var initialPayment = order.PaymentTransactions
+                .FirstOrDefault(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Pending);
+            if (initialPayment is not null)
+            {
+                return RedirectToAction("StartTransaction", "Payment", new { paymentId = initialPayment.Id });
+            }
+
             return RedirectToAction(nameof(OrderCreated), new { id = order.Id });
         }
         catch (InvalidOperationException exception)
@@ -238,5 +294,56 @@ public sealed class BookingController : Controller
             ? "Đơn đã hủy, lịch thiết bị được giải phóng và khoản hoàn tiền đã chuyển vào danh sách xử lý tại cửa hàng."
             : "Đơn đã được hủy và thiết bị được trả lại lịch khả dụng.";
         return RedirectToAction(nameof(MyOrders));
+    }
+
+    [Authorize(Roles = "Customer"), HttpPost("khoi-phuc-gio/{orderId:int}"), ValidateAntiForgeryToken]
+    public async Task<IActionResult> RestorePendingOrderToCart(int orderId, CancellationToken cancellationToken)
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user is null) return Challenge();
+
+        await _expirationService.ExpireIfNeededAsync(orderId, cancellationToken);
+        var order = await _db.RentalOrders
+            .Include(item => item.Details).ThenInclude(detail => detail.Product)
+            .Include(item => item.PaymentTransactions)
+            .SingleOrDefaultAsync(item => item.Id == orderId && item.UserId == user.Id, cancellationToken);
+        if (order is null) return NotFound();
+
+        if (order.Status != OrderStatus.Pending)
+        {
+            TempData["Error"] = "Đơn không còn ở trạng thái chờ thanh toán nên không thể khôi phục về giỏ thuê.";
+            return RedirectToAction(nameof(Cart));
+        }
+
+        if (order.PaymentTransactions.Any(payment => payment.Status == PaymentStatus.Succeeded))
+        {
+            TempData["Error"] = "Đơn đã có giao dịch thành công nên không thể hoàn về giỏ thuê.";
+            return RedirectToAction(nameof(MyOrders));
+        }
+
+        foreach (var payment in order.PaymentTransactions.Where(payment => payment.Status == PaymentStatus.Pending))
+        {
+            if (payment.Type == PaymentType.Refund) continue;
+            payment.Status = PaymentStatus.Failed;
+            payment.ProviderTransactionCode = "USER-RETURNED-TO-CART";
+            payment.CompletedAtUtc = DateTime.UtcNow;
+        }
+
+        order.Status = OrderStatus.Cancelled;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var restoreItems = order.Details
+            .Select(detail => (detail.ProductId, detail.Product.Name, detail.Quantity))
+            .ToList();
+        var (restoredCount, warnings) = await _cartService.RestoreFromOrderAsync(restoreItems, order.StartDate, order.EndDate, cancellationToken);
+
+        TempData["Success"] = restoredCount > 0
+            ? $"Đã hủy đơn chờ {order.OrderCode} và đưa lại thiết bị vào giỏ thuê để bạn chỉnh sửa."
+            : $"Đã hủy đơn chờ {order.OrderCode} và giải phóng lịch thiết bị.";
+        if (warnings.Count > 0)
+        {
+            TempData["Error"] = string.Join(" ", warnings);
+        }
+        return RedirectToAction(nameof(Cart));
     }
 }

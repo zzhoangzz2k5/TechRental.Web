@@ -25,7 +25,11 @@ public sealed class MomoService
 
     public string BuildCallbackUrl(HttpRequest request, bool ipn = false)
     {
-        var baseUrl = string.IsNullOrWhiteSpace(_options.PublicBaseUrl) ? $"{request.Scheme}://{request.Host}" : _options.PublicBaseUrl.TrimEnd('/');
+        var isLoopback = string.Equals(request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || request.Host.Host is "127.0.0.1" or "::1";
+        var baseUrl = (!ipn && isLoopback) || string.IsNullOrWhiteSpace(_options.PublicBaseUrl)
+            ? $"{request.Scheme}://{request.Host}"
+            : _options.PublicBaseUrl.TrimEnd('/');
         return $"{baseUrl}{(ipn ? _options.IpnPath : _options.ReturnPath)}";
     }
 

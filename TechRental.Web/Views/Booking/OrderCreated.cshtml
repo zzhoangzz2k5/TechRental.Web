@@ -15,6 +15,15 @@
         .ThenByDescending(payment => payment.Id)
         .FirstOrDefault();
     var isAwaitingInitialPayment = Model.Status == OrderStatus.Pending && initialPayment?.Status is PaymentStatus.Pending or PaymentStatus.Failed;
+    var methodLabel = initialPayment?.Method switch
+    {
+        PaymentMethod.VNPay => "VNPay",
+        PaymentMethod.Visa => "Visa / thẻ quốc tế",
+        PaymentMethod.MoMo => "Ví MoMo",
+        PaymentMethod.VietQR => "Chuyển khoản VietQR",
+        PaymentMethod.Cash => "Tiền mặt tại quầy",
+        _ => "Chưa chọn"
+    };
     var (kicker, heading, subtitle, icon) = Model.Status switch
     {
         OrderStatus.Confirmed => ("ĐƠN ĐÃ XÁC NHẬN", $"Đơn {Model.OrderCode} đã sẵn sàng bàn giao", "Cửa hàng đã xác nhận đơn thuê của bạn. Vui lòng mang giấy tờ cần thiết khi nhận thiết bị.", "bi-check2-circle"),
@@ -29,16 +38,29 @@
     @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
     @if (isAwaitingInitialPayment)
     {
-        <div class="alert alert-info mb-3" data-payment-deadline-utc="@deadlineUtc.ToString("O")" data-payment-actions="#initialPaymentCta">
+        <div class="alert alert-info mb-3" data-payment-deadline-utc="@deadlineUtc.ToString("O")" data-payment-actions="#initialPaymentCta, #changePaymentMethodLink">
             <i class="bi bi-clock-history"></i> Hạn thanh toán: <strong>@deadlineVietnam.ToString("HH:mm dd/MM/yyyy")</strong> · Còn lại: <strong data-countdown-text>--:--</strong>
         </div>
     }
-    <div class="success-order-card"><div><span>Mã đơn</span><strong>@Model.OrderCode</strong></div><div><span>Khoảng thuê</span><strong>@Model.StartDate.ToString("dd/MM/yyyy") – @Model.EndDate.ToString("dd/MM/yyyy")</strong></div><div><span>Tiền thuê sau ưu đãi</span><strong>@Model.TotalAmount.ToString("N0")đ</strong></div><div><span>Thanh toán ban đầu</span><strong>@((initialPayment?.Amount ?? 0).ToString("N0"))đ</strong></div></div>
+    <div class="success-order-card"><div><span>Mã đơn</span><strong>@Model.OrderCode</strong></div><div><span>Khoảng thuê</span><strong>@Model.StartDate.ToString("dd/MM/yyyy") – @Model.EndDate.ToString("dd/MM/yyyy")</strong></div><div><span>Tiền thuê sau ưu đãi</span><strong>@Model.TotalAmount.ToString("N0")đ</strong></div><div><span>Thanh toán ban đầu</span><strong>@((initialPayment?.Amount ?? 0).ToString("N0"))đ</strong></div>@if (initialPayment is not null) { <div><span>Phương thức thanh toán</span><strong>@methodLabel</strong></div> }</div>
     @if (Model.Details.Count > 0)
     {
         <div class="customer-rental-products mb-3">@foreach (var detail in Model.Details) { <div><span>@detail.Product.Name (@detail.RentalDays ngày)</span><strong>×@detail.Quantity · @detail.LineTotal.ToString("N0")đ</strong></div> }</div>
     }
-    @if (isAwaitingInitialPayment) { <a id="initialPaymentCta" class="btn btn-cyan mb-3" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment!.Id">Chọn / đổi phương thức thanh toán <i class="bi bi-arrow-right"></i></a> }
+    @if (isAwaitingInitialPayment)
+    {
+        if (initialPayment!.Status == PaymentStatus.Pending)
+        {
+            <div class="success-actions mb-3">
+                <a id="initialPaymentCta" class="btn btn-cyan" asp-controller="Payment" asp-action="StartTransaction" asp-route-paymentId="@initialPayment.Id">@(initialPayment.Method == PaymentMethod.Cash ? "Xem hướng dẫn thanh toán tại quầy" : $"Thanh toán ngay qua {methodLabel}") <i class="bi bi-arrow-right"></i></a>
+                <a id="changePaymentMethodLink" class="btn btn-outline-cyan" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment.Id">Thanh toán bằng cách khác</a>
+            </div>
+        }
+        else
+        {
+            <a id="initialPaymentCta" class="btn btn-cyan mb-3" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@initialPayment.Id">Thử lại / đổi phương thức thanh toán <i class="bi bi-arrow-right"></i></a>
+        }
+    }
     <div class="success-actions"><a class="btn btn-cyan" asp-action="MyOrders">Xem đơn của tôi <i class="bi bi-arrow-right"></i></a><a class="text-link" asp-controller="Catalog" asp-action="Index">Tiếp tục khám phá</a></div></section>
 
 

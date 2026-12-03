@@ -87,6 +87,11 @@
             <div class="rental-card-list">@foreach (var order in upcomingOrders)
             {
                 var initialPaid = order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded);
+                var pendingPayment = order.PaymentTransactions
+                    .Where(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed)
+                    .OrderByDescending(payment => payment.Status == PaymentStatus.Pending)
+                    .ThenByDescending(payment => payment.Id)
+                    .FirstOrDefault();
                 var paymentDeadlineUtc = policy.GetPaymentDeadlineUtc(order);
                 var paymentDeadlineVn = VietnamClock.FromUtc(paymentDeadlineUtc);
                 <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : "Chờ thanh toán & xác nhận")</span></div>
@@ -101,7 +106,13 @@
                     <div class="customer-rental-footer"><span>Tổng tiền: <strong>@order.TotalAmount.ToString("N0")₫</strong></span><a asp-action="OrderCreated" asp-route-id="@order.Id">Chi tiết &amp; thanh toán <i class="bi bi-arrow-right"></i></a></div>
                     @if (order.Status == OrderStatus.Pending && !order.PaymentTransactions.Any(payment => payment.Status == PaymentStatus.Succeeded))
                     {
-                        <form method="post" asp-action="CancelOrder" asp-route-id="@order.Id" class="mt-2">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-danger btn-sm">Hủy đơn đang chờ</button></form>
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            @if (pendingPayment is not null)
+                            {
+                                <a class="btn btn-outline-cyan btn-sm" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@pendingPayment.Id">Thanh toán bằng cách khác</a>
+                            }
+                            <form method="post" asp-action="CancelOrder" asp-route-id="@order.Id" class="d-inline">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-danger btn-sm">Hủy đơn đang chờ</button></form>
+                        </div>
                     }
                 </article>
             }</div>

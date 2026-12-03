@@ -38,9 +38,11 @@ public sealed class PaymentController : Controller
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
         var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
-            .SingleOrDefaultAsync(item => item.RentalOrderId == orderId && item.RentalOrder.UserId == user.Id
+            .Where(item => item.RentalOrderId == orderId && item.RentalOrder.UserId == user.Id
                 && item.RentalOrder.Status == OrderStatus.Pending
-                && item.Status == PaymentStatus.Pending && item.Type == PaymentType.RentalAndDeposit, cancellationToken);
+                && item.Status == PaymentStatus.Pending && item.Type == PaymentType.RentalAndDeposit)
+            .OrderByDescending(item => item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
         if (payment is null) return NotFound();
         if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
 
@@ -90,6 +92,7 @@ public sealed class PaymentController : Controller
                     return View("Cash", new CashPaymentViewModel
                     {
                         OrderId = payment.RentalOrderId,
+                        PaymentId = payment.Id,
                         OrderCode = payment.RentalOrder.OrderCode,
                         Amount = payment.Amount,
                         Type = payment.Type,
@@ -132,9 +135,20 @@ public sealed class PaymentController : Controller
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
         if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
-        var isLocked = payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
-            && !string.IsNullOrWhiteSpace(payment.MerchantReference);
-        return View("Choose", new PaymentSelectionViewModel { Payment = payment, IsLockedToCurrentMethod = isLocked });
+
+        var newerPaymentId = await _db.PaymentTransactions.AsNoTracking()
+            .Where(p => p.RentalOrderId == payment.RentalOrderId && p.Type == payment.Type && p.Id > payment.Id
+                && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed))
+            .OrderByDescending(p => p.Status == PaymentStatus.Pending)
+            .ThenByDescending(p => p.Id)
+            .Select(p => (int?)p.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (newerPaymentId.HasValue)
+        {
+            return RedirectToAction(nameof(Choose), new { paymentId = newerPaymentId.Value });
+        }
+
+        return View("Choose", new PaymentSelectionViewModel { Payment = payment, IsLockedToCurrentMethod = false });
     }
 
     [Authorize(Roles = "Customer"), HttpPost("chon/{paymentId:int}"), ValidateAntiForgeryToken]
@@ -150,36 +164,8 @@ public sealed class PaymentController : Controller
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
         if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
-        if (payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
-            && !string.IsNullOrWhiteSpace(payment.MerchantReference) && payment.Method != method)
-        {
-            TempData["PaymentError"] = "Giao dịch trước vẫn đang chờ cổng thanh toán. Hãy quay lại từ cổng để hoàn tất hoặc hủy trước khi đổi cách khác.";
-            return RedirectToAction(nameof(Choose), new { paymentId });
-        }
-        var targetPaymentId = payment.Id;
-        if (payment.Status == PaymentStatus.Failed)
-        {
-            if (!string.IsNullOrWhiteSpace(payment.MerchantReference))
-            {
-                var replacement = new PaymentTransaction
-                {
-                    RentalOrderId = payment.RentalOrderId,
-                    Amount = payment.Amount,
-                    Method = method,
-                    Type = payment.Type,
-                    Status = PaymentStatus.Pending,
-                    CreatedAtUtc = DateTime.UtcNow
-                };
-                _db.PaymentTransactions.Add(replacement);
-                await _db.SaveChangesAsync(cancellationToken);
-                return RedirectToAction(nameof(StartTransaction), new { paymentId = replacement.Id });
-            }
-            payment.Status = PaymentStatus.Pending;
-            payment.ProviderTransactionCode = null;
-            payment.CompletedAtUtc = null;
-        }
-        payment.Method = method;
-        await _db.SaveChangesAsync(cancellationToken);
+
+        var targetPaymentId = await SwitchPaymentMethodAsync(payment, method, cancellationToken);
         return RedirectToAction(nameof(StartTransaction), new { paymentId = targetPaymentId });
     }
 
@@ -223,35 +209,44 @@ public sealed class PaymentController : Controller
                 && p.RentalOrder.Status == OrderStatus.Renting
                 && p.Type == PaymentType.Extension && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
-        if (payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash && !string.IsNullOrWhiteSpace(payment.MerchantReference) && payment.Method != method)
+
+        var targetPaymentId = await SwitchPaymentMethodAsync(payment, method, cancellationToken);
+        return RedirectToAction(nameof(StartTransaction), new { paymentId = targetPaymentId });
+    }
+
+    private async Task<int> SwitchPaymentMethodAsync(PaymentTransaction payment, PaymentMethod method, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(payment.MerchantReference))
         {
-            TempData["Error"] = "Bạn đã bắt đầu thanh toán bằng phương thức này. Hãy hoàn tất hoặc chờ giao dịch thất bại rồi mới chọn cách khác.";
-            return RedirectToAction(nameof(Extension), new { paymentId });
+            if (payment.Status == PaymentStatus.Pending)
+            {
+                payment.Status = PaymentStatus.Failed;
+                payment.ProviderTransactionCode = $"USER-SWITCHED:{payment.Method}->{method}";
+                payment.CompletedAtUtc = DateTime.UtcNow;
+            }
+            var replacement = new PaymentTransaction
+            {
+                RentalOrderId = payment.RentalOrderId,
+                Amount = payment.Amount,
+                Method = method,
+                Type = payment.Type,
+                Status = PaymentStatus.Pending,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+            _db.PaymentTransactions.Add(replacement);
+            await _db.SaveChangesAsync(cancellationToken);
+            return replacement.Id;
         }
+
         if (payment.Status == PaymentStatus.Failed)
         {
-            if (!string.IsNullOrWhiteSpace(payment.MerchantReference))
-            {
-                var replacement = new PaymentTransaction
-                {
-                    RentalOrderId = payment.RentalOrderId,
-                    Amount = payment.Amount,
-                    Method = method,
-                    Type = payment.Type,
-                    Status = PaymentStatus.Pending,
-                    CreatedAtUtc = DateTime.UtcNow
-                };
-                _db.PaymentTransactions.Add(replacement);
-                await _db.SaveChangesAsync(cancellationToken);
-                return RedirectToAction(nameof(StartTransaction), new { paymentId = replacement.Id });
-            }
             payment.Status = PaymentStatus.Pending;
             payment.ProviderTransactionCode = null;
             payment.CompletedAtUtc = null;
         }
         payment.Method = method;
         await _db.SaveChangesAsync(cancellationToken);
-        return RedirectToAction(nameof(StartTransaction), new { paymentId = payment.Id });
+        return payment.Id;
     }
 
     [Authorize(Roles = "Customer"), HttpPost("gia-han/{paymentId:int}/chon-lai"), ValidateAntiForgeryToken]
@@ -292,21 +287,9 @@ public sealed class PaymentController : Controller
         }
         if (!result.IsPaid)
         {
-            TempData["PaymentError"] = "Thanh toán VNPay chưa thành công hoặc đã bị hủy.";
+            TempData["PaymentError"] = "Bạn đã hủy hoặc chưa hoàn tất thanh toán VNPay. Bạn có thể chọn phương thức thanh toán khác bên dưới.";
         }
-
-        if (result.IsExtensionPayment)
-        {
-            return User.Identity?.IsAuthenticated == true
-                ? RedirectToAction("MyOrders", "Booking")
-                : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("MyOrders", "Booking") });
-        }
-
-        if (User.Identity?.IsAuthenticated != true)
-        {
-            return RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("OrderCreated", "Booking", new { id = result.OrderId.Value }) });
-        }
-        return RedirectToAction("OrderCreated", "Booking", new { id = result.OrderId.Value });
+        return RedirectAfterPaymentCallback(result.IsPaid, result.IsExtensionPayment, result.OrderId.Value, result.PaymentId);
     }
 
     [AllowAnonymous, HttpGet("momo-return")]
@@ -317,6 +300,7 @@ public sealed class PaymentController : Controller
         var payment = await _db.PaymentTransactions.AsNoTracking().Include(p => p.RentalOrder)
             .SingleOrDefaultAsync(p => p.MerchantReference == reference, cancellationToken);
         if (payment is null) return RedirectToAction("Index", "Home");
+        var isPaid = payment.Status == PaymentStatus.Succeeded;
         try
         {
             if (long.TryParse(Request.Query["amount"], out var amount)
@@ -341,8 +325,7 @@ public sealed class PaymentController : Controller
                     Signature = Request.Query["signature"].ToString()
                 };
                 var accepted = await _momoService.ProcessIpnAsync(notification, cancellationToken);
-                if (!accepted || resultCode != 0)
-                    TempData["PaymentError"] = "Thanh toán MoMo chưa thành công hoặc chữ ký không hợp lệ.";
+                isPaid = accepted && resultCode == 0;
             }
         }
         catch (InvalidOperationException exception)
@@ -350,11 +333,33 @@ public sealed class PaymentController : Controller
             TempData["PaymentError"] = exception.Message;
             return RedirectToAction("Index", "Home");
         }
-        if (payment.Type == PaymentType.Extension)
-            return RedirectToAction("MyOrders", "Booking");
-        if (User.Identity?.IsAuthenticated != true)
-            return RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("OrderCreated", "Booking", new { id = payment.RentalOrderId }) });
-        return RedirectToAction("OrderCreated", "Booking", new { id = payment.RentalOrderId });
+        if (!isPaid)
+        {
+            TempData["PaymentError"] = "Bạn đã hủy hoặc chưa hoàn tất thanh toán MoMo. Bạn có thể chọn phương thức thanh toán khác bên dưới.";
+        }
+        return RedirectAfterPaymentCallback(isPaid, payment.Type == PaymentType.Extension, payment.RentalOrderId, payment.Id);
+    }
+
+    private IActionResult RedirectAfterPaymentCallback(bool isPaid, bool isExtension, int orderId, int? paymentId)
+    {
+        if (!isPaid && paymentId.HasValue)
+        {
+            var targetAction = isExtension ? nameof(Extension) : nameof(Choose);
+            return User.Identity?.IsAuthenticated == true
+                ? RedirectToAction(targetAction, new { paymentId = paymentId.Value })
+                : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action(targetAction, "Payment", new { paymentId = paymentId.Value }) });
+        }
+
+        if (isExtension)
+        {
+            return User.Identity?.IsAuthenticated == true
+                ? RedirectToAction("MyOrders", "Booking")
+                : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("MyOrders", "Booking") });
+        }
+
+        return User.Identity?.IsAuthenticated == true
+            ? RedirectToAction("OrderCreated", "Booking", new { id = orderId })
+            : RedirectToAction("Login", "Auth", new { returnUrl = Url.Action("OrderCreated", "Booking", new { id = orderId }) });
     }
 
     [AllowAnonymous, HttpPost("momo-ipn")]

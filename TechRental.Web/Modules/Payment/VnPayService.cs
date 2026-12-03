@@ -51,9 +51,7 @@ public sealed class VnPayService
             ["vnp_OrderInfo"] = $"Thanh toan don {payment.RentalOrder.OrderCode}",
             ["vnp_OrderType"] = "other",
             ["vnp_Locale"] = "vn",
-            ["vnp_ReturnUrl"] = string.IsNullOrWhiteSpace(_options.PublicBaseUrl)
-                ? $"{request.Scheme}://{request.Host}{_options.ReturnPath}"
-                : $"{_options.PublicBaseUrl.TrimEnd('/')}{_options.ReturnPath}",
+            ["vnp_ReturnUrl"] = BuildReturnUrl(request),
             ["vnp_IpAddr"] = ipAddress,
             ["vnp_CreateDate"] = now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture),
             ["vnp_ExpireDate"] = expire.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
@@ -64,6 +62,16 @@ public sealed class VnPayService
         var signature = HmacSha512(_options.HashSecret, hashData);
         var query = hashData;
         return $"{_options.BaseUrl}?{query}&vnp_SecureHash={signature}";
+    }
+
+    private string BuildReturnUrl(HttpRequest request)
+    {
+        var isLoopback = string.Equals(request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || request.Host.Host is "127.0.0.1" or "::1";
+        var baseUrl = isLoopback || string.IsNullOrWhiteSpace(_options.PublicBaseUrl)
+            ? $"{request.Scheme}://{request.Host}"
+            : _options.PublicBaseUrl.TrimEnd('/');
+        return $"{baseUrl}{_options.ReturnPath}";
     }
 
     public async Task<VnPayCallbackResult> ProcessCallbackAsync(IQueryCollection query, CancellationToken cancellationToken = default)
@@ -94,13 +102,13 @@ public sealed class VnPayService
         var amountValid = long.TryParse(query["vnp_Amount"], NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
             && amount == checked((long)decimal.Round(payment.Amount * 100m, 0, MidpointRounding.AwayFromZero));
         if (!amountValid)
-            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "04", Message = "Invalid amount" };
+            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, PaymentId = payment.Id, ResponseCode = "04", Message = "Invalid amount" };
 
         if (payment.Status == PaymentStatus.Succeeded)
-            return new VnPayCallbackResult { IsValid = true, IsPaid = true, AlreadyProcessed = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "00", Message = "Confirm Success" };
+            return new VnPayCallbackResult { IsValid = true, IsPaid = true, AlreadyProcessed = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, PaymentId = payment.Id, ResponseCode = "00", Message = "Confirm Success" };
 
         if (payment.Status != PaymentStatus.Pending || payment.RentalOrder.Status == OrderStatus.Cancelled)
-            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, ResponseCode = "02", Message = "Order already processed" };
+            return new VnPayCallbackResult { IsValid = true, IsExtensionPayment = isExtension, OrderId = payment.RentalOrderId, PaymentId = payment.Id, ResponseCode = "02", Message = "Order already processed" };
 
         var paid = query["vnp_ResponseCode"] == "00" && query["vnp_TransactionStatus"] == "00";
         payment.Status = paid ? PaymentStatus.Succeeded : PaymentStatus.Failed;
@@ -117,6 +125,7 @@ public sealed class VnPayService
             IsPaid = paid,
             IsExtensionPayment = isExtension,
             OrderId = payment.RentalOrderId,
+            PaymentId = payment.Id,
             ResponseCode = "00",
             Message = paid ? "Confirm Success" : "Payment not successful"
         };
