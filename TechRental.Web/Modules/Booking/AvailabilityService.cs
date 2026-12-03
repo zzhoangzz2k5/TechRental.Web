@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
 using TechRental.Web.Domain;
 using TechRental.Web.Domain.Enums;
+using TechRental.Web.Modules.Operations;
 
 namespace TechRental.Web.Modules.Booking;
 
@@ -9,10 +11,12 @@ public sealed class AvailabilityService
 {
     private static readonly OrderStatus[] BlockingStatuses = [OrderStatus.Pending, OrderStatus.Confirmed, OrderStatus.Renting];
     private readonly ApplicationDbContext _db;
+    private readonly RentalPolicyOptions _policy;
 
-    public AvailabilityService(ApplicationDbContext db)
+    public AvailabilityService(ApplicationDbContext db, IOptions<RentalPolicyOptions> policyOptions)
     {
         _db = db;
+        _policy = policyOptions.Value;
     }
 
     public async Task<AvailabilityQuote> CheckAsync(int productId, int quantity, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default, int? excludedOrderId = null)
@@ -34,9 +38,13 @@ public sealed class AvailabilityService
             return new AvailabilityQuote { ProductId = productId, RequestedQuantity = quantity, AvailableQuantity = 0 };
         }
 
+        var unpaidCutoffUtc = DateTime.UtcNow.AddMinutes(-_policy.EffectiveUnpaidOrderTimeoutMinutes);
         var reservations = await _db.RentalOrderDetails.AsNoTracking()
             .Where(detail => detail.ProductId == productId
                 && BlockingStatuses.Contains(detail.RentalOrder.Status)
+                && (detail.RentalOrder.Status != OrderStatus.Pending
+                    || detail.RentalOrder.CreatedAtUtc > unpaidCutoffUtc
+                    || detail.RentalOrder.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
                 && (!excludedOrderId.HasValue || detail.RentalOrderId != excludedOrderId.Value)
                 && detail.RentalOrder.StartDate <= end
                 && (detail.RentalOrder.EndDate >= start

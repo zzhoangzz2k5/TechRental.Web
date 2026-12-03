@@ -20,6 +20,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<RentalExtensionRequest> RentalExtensionRequests => Set<RentalExtensionRequest>();
     public DbSet<OrderAccessoryChecklist> OrderAccessoryChecklists => Set<OrderAccessoryChecklist>();
+    public DbSet<CartItem> CartItems => Set<CartItem>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -126,6 +127,14 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.ToTable(table => table.HasCheckConstraint("CK_Reviews_Rating", "[Rating] >= 1 AND [Rating] <= 5"));
             entity.HasOne(x => x.Product).WithMany(x => x.Reviews).HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.User).WithMany(x => x.Reviews).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.UserId, x.ProductId }).IsUnique();
+        });
+
+        builder.Entity<CartItem>(entity =>
+        {
+            entity.ToTable(table => table.HasCheckConstraint("CK_CartItems_Quantity", "[Quantity] >= 1 AND [Quantity] <= 10"));
+            entity.HasOne(x => x.User).WithMany(x => x.CartItems).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(x => new { x.UserId, x.ProductId }).IsUnique();
         });
 

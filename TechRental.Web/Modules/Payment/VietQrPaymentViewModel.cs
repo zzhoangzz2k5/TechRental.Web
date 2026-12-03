@@ -11,4 +11,5 @@ public sealed class VietQrPaymentViewModel
     public string BankBin { get; init; } = string.Empty;
     public string AccountNumber { get; init; } = string.Empty;
     public string QrPngBase64 { get; init; } = string.Empty;
+    public DateTime? PaymentDeadlineUtc { get; set; }
 }

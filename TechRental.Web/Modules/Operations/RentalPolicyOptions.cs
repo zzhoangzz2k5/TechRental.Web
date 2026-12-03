@@ -8,6 +8,20 @@ public sealed class RentalPolicyOptions
     public decimal LateFeePerProductPerDay { get; set; } = 250000m;
     public decimal LateFeeMultiplier { get; set; } = 1.5m;
     public decimal DefaultDamageFee { get; set; } = 500000m;
+    public int UnpaidOrderTimeoutMinutes { get; set; } = 60;
+
+    public int EffectiveUnpaidOrderTimeoutMinutes => UnpaidOrderTimeoutMinutes > 0 ? UnpaidOrderTimeoutMinutes : 60;
+
+    public DateTime GetPaymentDeadlineUtc(RentalOrder order)
+    {
+        var createdUtc = order.CreatedAtUtc.Kind == DateTimeKind.Utc
+            ? order.CreatedAtUtc
+            : DateTime.SpecifyKind(order.CreatedAtUtc, DateTimeKind.Utc);
+        return createdUtc.AddMinutes(EffectiveUnpaidOrderTimeoutMinutes);
+    }
+
+    public bool IsPaymentExpired(RentalOrder order, DateTime? utcNow = null) =>
+        (utcNow ?? DateTime.UtcNow) >= GetPaymentDeadlineUtc(order);
 
     public decimal CalculateDailyLateFee(RentalOrderDetail detail)
     {

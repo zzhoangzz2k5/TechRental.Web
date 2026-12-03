@@ -1,10 +1,26 @@
 @model TechRental.Web.Modules.Payment.PaymentSelectionViewModel
+@using Microsoft.Extensions.Options
+@using TechRental.Web.Domain
 @using TechRental.Web.Domain.Enums
-@{ ViewData["Title"] = Model.Heading; }
+@using TechRental.Web.Modules.Operations
+@inject IOptions<RentalPolicyOptions> PolicyOptions
+@{
+    ViewData["Title"] = Model.Heading;
+    var policy = PolicyOptions.Value;
+    var showDeadline = Model.Payment.Type == PaymentType.RentalAndDeposit && Model.Payment.RentalOrder.Status == OrderStatus.Pending;
+    var deadlineUtc = policy.GetPaymentDeadlineUtc(Model.Payment.RentalOrder);
+    var deadlineVn = VietnamClock.FromUtc(deadlineUtc);
+}
 <section class="payment-page container">
     <div class="section-kicker">THANH TOÁN ĐƠN @Model.Payment.RentalOrder.OrderCode</div>
     <h1>@Model.Heading</h1>
     <p>Số tiền cần thanh toán: <strong>@Model.Payment.Amount.ToString("N0")₫</strong></p>
+    @if (showDeadline)
+    {
+        <div class="alert alert-info mb-3" data-payment-deadline-utc="@deadlineUtc.ToString("O")" data-payment-actions=".extension-payment-options button">
+            <i class="bi bi-clock-history"></i> Hạn thanh toán đơn: <strong>@deadlineVn.ToString("HH:mm dd/MM/yyyy")</strong> · Còn lại: <strong data-countdown-text>--:--</strong> (quá @policy.EffectiveUnpaidOrderTimeoutMinutes phút đơn sẽ tự hủy)
+        </div>
+    }
     @if (TempData["PaymentError"] is string paymentError) { <div class="alert alert-warning">@paymentError</div> }
     @if (Model.IsLockedToCurrentMethod)
     {

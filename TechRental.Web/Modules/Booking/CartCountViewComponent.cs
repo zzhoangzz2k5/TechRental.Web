@@ -11,5 +11,5 @@ public sealed class CartCountViewComponent : ViewComponent
         _cartService = cartService;
     }
 
-    public IViewComponentResult Invoke() => View(_cartService.GetItemCount());
+    public async Task<IViewComponentResult> InvokeAsync() => View(await _cartService.GetItemCountAsync());
 }

@@ -1,18 +1,26 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Enums;
+using TechRental.Web.Modules.Operations;
 
 namespace TechRental.Web.Modules.Payment;
 
 public sealed class CashPaymentService
 {
     private readonly ApplicationDbContext _db;
-    public CashPaymentService(ApplicationDbContext db) => _db = db;
+    private readonly RentalPolicyOptions _policy;
+
+    public CashPaymentService(ApplicationDbContext db, IOptions<RentalPolicyOptions> policyOptions)
+    {
+        _db = db;
+        _policy = policyOptions.Value;
+    }
 
     public async Task RecordAtCounterAsync(int paymentId, string staffId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(staffId)) throw new InvalidOperationException("Không xác định được nhân viên đang ghi nhận giao dịch.");
-        var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder)
+        var payment = await _db.PaymentTransactions.Include(item => item.RentalOrder).ThenInclude(order => order.PaymentTransactions)
             .SingleOrDefaultAsync(item => item.Id == paymentId, cancellationToken)
             ?? throw new InvalidOperationException("Không tìm thấy giao dịch cần ghi nhận.");
         if (payment.Type is PaymentType.Refund or PaymentType.Penalty) throw new InvalidOperationException("Khoản hoàn cọc hoặc phí phạt phải được quyết toán qua quy trình nhận trả.");
@@ -21,6 +29,19 @@ public sealed class CashPaymentService
             throw new InvalidOperationException("Giao dịch qua cổng thanh toán chỉ được xác nhận qua callback có chữ ký hợp lệ.");
         if (payment.Status != PaymentStatus.Pending && !(payment.Type == PaymentType.Extension && payment.Status == PaymentStatus.Failed))
             throw new InvalidOperationException("Giao dịch đã được ghi nhận hoặc đã kết thúc.");
+        if (payment.Type == PaymentType.RentalAndDeposit && payment.RentalOrder.Status == OrderStatus.Pending && _policy.IsPaymentExpired(payment.RentalOrder))
+        {
+            payment.RentalOrder.Status = OrderStatus.Cancelled;
+            var now = DateTime.UtcNow;
+            foreach (var pending in payment.RentalOrder.PaymentTransactions.Where(item => item.Status == PaymentStatus.Pending && item.Type != PaymentType.Refund))
+            {
+                pending.Status = PaymentStatus.Failed;
+                pending.ProviderTransactionCode ??= OrderExpirationService.AutoExpiredTransactionCode;
+                pending.CompletedAtUtc ??= now;
+            }
+            await _db.SaveChangesAsync(cancellationToken);
+            throw new InvalidOperationException($"Đơn thuê đã quá thời hạn thanh toán {_policy.EffectiveUnpaidOrderTimeoutMinutes} phút và đã được tự động hủy.");
+        }
         if (payment.Type == PaymentType.RentalAndDeposit && payment.RentalOrder.Status != OrderStatus.Pending)
             throw new InvalidOperationException("Khoản thanh toán ban đầu chỉ được ghi nhận khi đơn đang chờ xác nhận.");
         if (payment.Type == PaymentType.RemainingBalance && payment.RentalOrder.Status != OrderStatus.Confirmed)

@@ -86,9 +86,18 @@
         {
             <div class="rental-card-list">@foreach (var order in upcomingOrders)
             {
-                <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : "Chờ cửa hàng xác nhận")</span></div>
+                var initialPaid = order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded);
+                var paymentDeadlineUtc = policy.GetPaymentDeadlineUtc(order);
+                var paymentDeadlineVn = VietnamClock.FromUtc(paymentDeadlineUtc);
+                <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : "Chờ thanh toán & xác nhận")</span></div>
                     <div class="customer-rental-products">@foreach (var detail in order.Details) { <div><span>@detail.Product.Name</span><strong>×@detail.Quantity</strong></div> }</div>
                     <div class="upcoming-dates"><div><span>NGÀY NHẬN</span><strong>@order.StartDate.ToString("dd/MM/yyyy")</strong></div><i class="bi bi-arrow-right"></i><div><span>NGÀY TRẢ DỰ KIẾN</span><strong>@order.EndDate.ToString("dd/MM/yyyy")</strong></div></div>
+                    @if (order.Status == OrderStatus.Pending && !initialPaid)
+                    {
+                        <div class="alert alert-warning py-2 px-3 small mt-2 mb-0" data-payment-deadline-utc="@paymentDeadlineUtc.ToString("O")">
+                            <i class="bi bi-clock-history"></i> Thanh toán trước <strong>@paymentDeadlineVn.ToString("HH:mm dd/MM")</strong> (còn <strong data-countdown-text>--:--</strong>) để không bị tự hủy đơn.
+                        </div>
+                    }
                     <div class="customer-rental-footer"><span>Tổng tiền: <strong>@order.TotalAmount.ToString("N0")₫</strong></span><a asp-action="OrderCreated" asp-route-id="@order.Id">Chi tiết &amp; thanh toán <i class="bi bi-arrow-right"></i></a></div>
                     @if (order.Status == OrderStatus.Pending && !order.PaymentTransactions.Any(payment => payment.Status == PaymentStatus.Succeeded))
                     {

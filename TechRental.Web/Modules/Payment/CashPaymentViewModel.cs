@@ -6,4 +6,5 @@ public sealed class CashPaymentViewModel
     public string OrderCode { get; init; } = string.Empty;
     public decimal Amount { get; init; }
     public TechRental.Web.Domain.Enums.PaymentType Type { get; init; }
+    public DateTime? PaymentDeadlineUtc { get; init; }
 }

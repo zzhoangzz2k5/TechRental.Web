@@ -17,7 +17,7 @@ namespace TechRental.Web.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.34")
+                .HasAnnotation("ProductVersion", "10.0.13")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -238,6 +238,46 @@ namespace TechRental.Web.Data.Migrations
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
 
                     b.ToTable("AspNetUsers", (string)null);
+                });
+
+            modelBuilder.Entity("TechRental.Web.Domain.Entities.CartItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("EndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("UserId", "ProductId")
+                        .IsUnique();
+
+                    b.ToTable("CartItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_CartItems_Quantity", "[Quantity] >= 1 AND [Quantity] <= 10");
+                        });
                 });
 
             modelBuilder.Entity("TechRental.Web.Domain.Entities.Category", b =>
@@ -757,6 +797,25 @@ namespace TechRental.Web.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("TechRental.Web.Domain.Entities.CartItem", b =>
+                {
+                    b.HasOne("TechRental.Web.Domain.Entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TechRental.Web.Domain.Entities.ApplicationUser", "User")
+                        .WithMany("CartItems")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TechRental.Web.Domain.Entities.OrderAccessoryChecklist", b =>
                 {
                     b.HasOne("TechRental.Web.Domain.Entities.RentalOrderDetail", "RentalOrderDetail")
@@ -870,6 +929,8 @@ namespace TechRental.Web.Data.Migrations
 
             modelBuilder.Entity("TechRental.Web.Domain.Entities.ApplicationUser", b =>
                 {
+                    b.Navigation("CartItems");
+
                     b.Navigation("RentalOrders");
 
                     b.Navigation("Reviews");

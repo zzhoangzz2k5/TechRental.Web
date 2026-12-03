@@ -2,9 +2,11 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Entities;
 using TechRental.Web.Domain.Enums;
+using TechRental.Web.Modules.Operations;
 
 namespace TechRental.Web.Modules.Payment;
 
@@ -16,14 +18,18 @@ public sealed class PaymentController : Controller
     private readonly VnPayService _vnPayService;
     private readonly VietQrService _vietQrService;
     private readonly MomoService _momoService;
+    private readonly OrderExpirationService _expirationService;
+    private readonly RentalPolicyOptions _policy;
 
-    public PaymentController(ApplicationDbContext db, UserManager<ApplicationUser> userManager, VnPayService vnPayService, VietQrService vietQrService, MomoService momoService)
+    public PaymentController(ApplicationDbContext db, UserManager<ApplicationUser> userManager, VnPayService vnPayService, VietQrService vietQrService, MomoService momoService, OrderExpirationService expirationService, IOptions<RentalPolicyOptions> policyOptions)
     {
         _db = db;
         _userManager = userManager;
         _vnPayService = vnPayService;
         _vietQrService = vietQrService;
         _momoService = momoService;
+        _expirationService = expirationService;
+        _policy = policyOptions.Value;
     }
 
     [Authorize(Roles = "Customer"), HttpGet("bat-dau/{orderId:int}")]
@@ -36,6 +42,7 @@ public sealed class PaymentController : Controller
                 && item.RentalOrder.Status == OrderStatus.Pending
                 && item.Status == PaymentStatus.Pending && item.Type == PaymentType.RentalAndDeposit, cancellationToken);
         if (payment is null) return NotFound();
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
 
         return await DispatchPaymentAsync(payment, user.Id, cancellationToken);
     }
@@ -50,6 +57,7 @@ public sealed class PaymentController : Controller
                 && ((item.Type == PaymentType.RentalAndDeposit && item.RentalOrder.Status == OrderStatus.Pending)
                     || (item.Type == PaymentType.Extension && item.RentalOrder.Status == OrderStatus.Renting)), cancellationToken);
         if (payment is null) return NotFound();
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
         return await DispatchPaymentAsync(payment, user.Id, cancellationToken);
     }
 
@@ -71,6 +79,7 @@ public sealed class PaymentController : Controller
                         _momoService.BuildCallbackUrl(Request, ipn: true), cancellationToken));
                 case PaymentMethod.VietQR:
                     var model = _vietQrService.CreatePaymentCode(orderId, payment.RentalOrder.OrderCode, payment.Amount, payment.Id);
+                    model.PaymentDeadlineUtc = payment.Type == PaymentType.RentalAndDeposit ? _policy.GetPaymentDeadlineUtc(payment.RentalOrder) : null;
                     if (string.IsNullOrWhiteSpace(payment.MerchantReference))
                     {
                         payment.MerchantReference = $"QR{payment.Id:D10}{Guid.NewGuid():N}"[..40];
@@ -83,7 +92,8 @@ public sealed class PaymentController : Controller
                         OrderId = payment.RentalOrderId,
                         OrderCode = payment.RentalOrder.OrderCode,
                         Amount = payment.Amount,
-                        Type = payment.Type
+                        Type = payment.Type,
+                        PaymentDeadlineUtc = payment.Type == PaymentType.RentalAndDeposit ? _policy.GetPaymentDeadlineUtc(payment.RentalOrder) : null
                     });
                 default:
                     return BadRequest("Phương thức thanh toán không hợp lệ.");
@@ -121,6 +131,7 @@ public sealed class PaymentController : Controller
                     || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
         var isLocked = payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
             && !string.IsNullOrWhiteSpace(payment.MerchantReference);
         return View("Choose", new PaymentSelectionViewModel { Payment = payment, IsLockedToCurrentMethod = isLocked });
@@ -138,6 +149,7 @@ public sealed class PaymentController : Controller
                     || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && (p.Status == PaymentStatus.Pending || p.Status == PaymentStatus.Failed), cancellationToken);
         if (payment is null) return NotFound();
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
         if (payment.Status == PaymentStatus.Pending && payment.Method != PaymentMethod.Cash
             && !string.IsNullOrWhiteSpace(payment.MerchantReference) && payment.Method != method)
         {
@@ -182,6 +194,7 @@ public sealed class PaymentController : Controller
                     || (p.Type == PaymentType.Extension && p.RentalOrder.Status == OrderStatus.Renting))
                 && p.Status == PaymentStatus.Pending, cancellationToken);
         if (payment is null) return NotFound();
+        if (await RedirectIfExpiredAsync(payment, cancellationToken) is { } expiredRedirect) return expiredRedirect;
 
         payment.Status = PaymentStatus.Failed;
         payment.ProviderTransactionCode = $"USER-RESELECT:{payment.Method}";
@@ -189,6 +202,14 @@ public sealed class PaymentController : Controller
         await _db.SaveChangesAsync(cancellationToken);
         TempData["PaymentError"] = "Đã hủy lần thanh toán đang chờ. Bạn có thể chọn phương thức khác.";
         return RedirectToAction(nameof(Choose), new { paymentId });
+    }
+
+    private async Task<IActionResult?> RedirectIfExpiredAsync(PaymentTransaction payment, CancellationToken cancellationToken)
+    {
+        if (payment.Type != PaymentType.RentalAndDeposit) return null;
+        if (!await _expirationService.ExpireIfNeededAsync(payment.RentalOrderId, cancellationToken)) return null;
+        TempData["PaymentError"] = $"Đơn thuê đã quá thời hạn thanh toán {_policy.EffectiveUnpaidOrderTimeoutMinutes} phút và đã được tự động hủy.";
+        return RedirectToAction("OrderCreated", "Booking", new { id = payment.RentalOrderId });
     }
 
     [Authorize(Roles = "Customer"), HttpPost("gia-han/{paymentId:int}"), ValidateAntiForgeryToken]

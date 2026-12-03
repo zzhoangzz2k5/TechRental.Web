@@ -26,7 +26,7 @@ public sealed class OrderService
     public async Task<PricingQuote> GetQuoteAsync(CheckoutViewModel model, CancellationToken cancellationToken = default)
     {
         ValidateDates(model.StartDate, model.EndDate);
-        var lines = _cartService.GetLines();
+        var lines = await _cartService.GetLinesAsync(cancellationToken);
         var items = await LoadProductsAsync(lines, cancellationToken);
         foreach (var line in lines)
         {
@@ -55,7 +55,7 @@ public sealed class OrderService
             throw new InvalidOperationException("Hãy cập nhật số điện thoại và CCCD/CMND trong hồ sơ trước khi đặt thuê.");
         }
 
-        var lines = _cartService.GetLines();
+        var lines = await _cartService.GetLinesAsync(cancellationToken);
         if (lines.Count == 0) throw new InvalidOperationException("Giỏ thuê đang trống.");
 
         var today = VietnamClock.Today;
@@ -165,7 +165,7 @@ public sealed class OrderService
         _db.RentalOrders.Add(order);
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        _cartService.Clear();
+        await _cartService.ClearAsync(cancellationToken);
         return order;
     }
 

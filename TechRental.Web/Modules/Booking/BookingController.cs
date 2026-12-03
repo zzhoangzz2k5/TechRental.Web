@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
 using TechRental.Web.Domain.Entities;
 using TechRental.Web.Domain.Enums;
+using TechRental.Web.Modules.Operations;
 
 namespace TechRental.Web.Modules.Booking;
 
@@ -16,14 +17,16 @@ public sealed class BookingController : Controller
     private readonly ApplicationDbContext _db;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly ExtendRentalService _extendRentalService;
+    private readonly OrderExpirationService _expirationService;
 
-    public BookingController(CartService cartService, OrderService orderService, ApplicationDbContext db, UserManager<ApplicationUser> userManager, ExtendRentalService extendRentalService)
+    public BookingController(CartService cartService, OrderService orderService, ApplicationDbContext db, UserManager<ApplicationUser> userManager, ExtendRentalService extendRentalService, OrderExpirationService expirationService)
     {
         _cartService = cartService;
         _orderService = orderService;
         _db = db;
         _userManager = userManager;
         _extendRentalService = extendRentalService;
+        _expirationService = expirationService;
     }
 
     [HttpGet("")]
@@ -59,10 +62,10 @@ public sealed class BookingController : Controller
     }
 
     [HttpPost("xoa/{productId:int}"), ValidateAntiForgeryToken]
-    public IActionResult RemoveFromCart(int productId)
+    public async Task<IActionResult> RemoveFromCart(int productId, CancellationToken cancellationToken)
     {
         if (IsInternalAccount) return RedirectToAction("Index", "Catalog");
-        _cartService.Remove(productId);
+        await _cartService.RemoveAsync(productId, cancellationToken);
         return RedirectToAction(nameof(Cart));
     }
 
@@ -74,8 +77,8 @@ public sealed class BookingController : Controller
     {
         var cart = await _cartService.GetCartAsync(cancellationToken);
         if (cart.Items.Count == 0) return RedirectToAction(nameof(Cart));
-        var savedRange = _cartService.GetDateRange();
-        if (startDate.HasValue && endDate.HasValue) _cartService.RememberDateRange(startDate.Value, endDate.Value);
+        var savedRange = await _cartService.GetDateRangeAsync(cancellationToken);
+        if (startDate.HasValue && endDate.HasValue) await _cartService.RememberDateRangeAsync(startDate.Value, endDate.Value, cancellationToken);
         startDate ??= savedRange?.StartDate;
         endDate ??= savedRange?.EndDate;
         var user = await _userManager.GetUserAsync(User);
@@ -153,6 +156,7 @@ public sealed class BookingController : Controller
     {
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
+        await _expirationService.ExpireIfNeededAsync(id, cancellationToken);
         var order = await _db.RentalOrders.AsNoTracking()
             .Include(item => item.Details).ThenInclude(detail => detail.Product)
             .Include(item => item.PaymentTransactions)
@@ -165,6 +169,7 @@ public sealed class BookingController : Controller
     {
         var user = await _userManager.GetUserAsync(User);
         if (user is null) return Challenge();
+        await _expirationService.CancelExpiredOrdersAsync(cancellationToken);
         var orders = await _db.RentalOrders.AsNoTracking()
             .Where(order => order.UserId == user.Id)
             .Include(order => order.Details).ThenInclude(detail => detail.Product)

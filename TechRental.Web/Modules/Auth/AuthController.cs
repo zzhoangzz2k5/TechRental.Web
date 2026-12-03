@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using TechRental.Web.Domain.Entities;
+using TechRental.Web.Modules.Booking;
 using TechRental.Web.Modules.Operations;
 
 namespace TechRental.Web.Modules.Auth;
@@ -13,19 +14,22 @@ public sealed class AuthController : Controller
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly EmailNotifyService _emailNotifyService;
+    private readonly CartService _cartService;
 
     public AuthController(
         RegisterService registerService,
         ProfileKycService profileKycService,
         UserManager<ApplicationUser> userManager,
         SignInManager<ApplicationUser> signInManager,
-        EmailNotifyService emailNotifyService)
+        EmailNotifyService emailNotifyService,
+        CartService cartService)
     {
         _registerService = registerService;
         _profileKycService = profileKycService;
         _userManager = userManager;
         _signInManager = signInManager;
         _emailNotifyService = emailNotifyService;
+        _cartService = cartService;
     }
 
     [AllowAnonymous, HttpGet("dang-ky")]
@@ -54,7 +58,7 @@ public sealed class AuthController : Controller
     public IActionResult Login(string? returnUrl = null) => View(new LoginViewModel { ReturnUrl = returnUrl });
 
     [AllowAnonymous, HttpPost("dang-nhap"), ValidateAntiForgeryToken]
-    public async Task<IActionResult> Login(LoginViewModel model)
+    public async Task<IActionResult> Login(LoginViewModel model, CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
         {
@@ -72,6 +76,10 @@ public sealed class AuthController : Controller
         var result = await _signInManager.PasswordSignInAsync(user.UserName ?? email, model.Password, model.RememberMe, lockoutOnFailure: true);
         if (result.Succeeded)
         {
+            if (await _userManager.IsInRoleAsync(user, "Customer"))
+            {
+                await _cartService.MergeSessionCartIntoUserAsync(user.Id, cancellationToken);
+            }
             HttpContext.Session.Clear();
             if (Url.IsLocalUrl(model.ReturnUrl)) return LocalRedirect(model.ReturnUrl!);
 

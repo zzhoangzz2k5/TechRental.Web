@@ -38,6 +38,12 @@ public sealed class EmailNotifyService
         return SendAsync(user.Email, $"Thông báo kết quả đơn thuê {order.OrderCode}", html, cancellationToken);
     }
 
+    public Task<bool> SendOrderExpiredAsync(ApplicationUser user, RentalOrder order, int timeoutMinutes, CancellationToken cancellationToken = default)
+    {
+        var html = $"<h2>Đơn thuê đã tự động hủy do quá hạn thanh toán</h2><p>Xin chào {HtmlEncoder.Default.Encode(user.FullName)},</p><p>Đơn <strong>{HtmlEncoder.Default.Encode(order.OrderCode)}</strong> (thuê từ {order.StartDate:dd/MM/yyyy} đến {order.EndDate:dd/MM/yyyy}) chưa hoàn tất thanh toán trong vòng <strong>{timeoutMinutes} phút</strong> kể từ lúc tạo đơn nên hệ thống đã tự động hủy và giải phóng lịch thiết bị.</p><p>Nếu bạn vẫn có nhu cầu thuê, vui lòng đăng nhập TechRental để đặt lại lịch mới.</p>";
+        return SendAsync(user.Email, $"Đơn thuê {order.OrderCode} đã tự động hủy do quá {timeoutMinutes} phút chưa thanh toán", html, cancellationToken);
+    }
+
     public Task<bool> SendReturnReminderAsync(ApplicationUser user, RentalOrder order, CancellationToken cancellationToken = default) =>
         SendReturnReminderAsync(user, order, null, cancellationToken);
 

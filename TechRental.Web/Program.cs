@@ -61,6 +61,8 @@ builder.Services.AddScoped<TechRental.Web.Modules.Payment.CashPaymentService>();
 builder.Services.Configure<TechRental.Web.Modules.Operations.SmtpOptions>(builder.Configuration.GetSection("Smtp"));
 builder.Services.AddScoped<TechRental.Web.Modules.Operations.EmailNotifyService>();
 builder.Services.AddHostedService<TechRental.Web.Modules.Operations.ReturnReminderBackgroundService>();
+builder.Services.AddScoped<TechRental.Web.Modules.Operations.OrderExpirationService>();
+builder.Services.AddHostedService<TechRental.Web.Modules.Operations.OrderExpirationBackgroundService>();
 builder.Services.Configure<TechRental.Web.Modules.Operations.RentalPolicyOptions>(builder.Configuration.GetSection("RentalPolicy"));
 builder.Services.AddScoped<TechRental.Web.Modules.Operations.OrderProcessService>();
 builder.Services.AddScoped<TechRental.Web.Modules.Operations.RefundService>();

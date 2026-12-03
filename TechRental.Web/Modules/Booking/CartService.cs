@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TechRental.Web.Data;
 using TechRental.Web.Domain;
+using TechRental.Web.Domain.Entities;
 using TechRental.Web.Modules.Catalog;
 
 namespace TechRental.Web.Modules.Booking;
@@ -9,6 +11,8 @@ namespace TechRental.Web.Modules.Booking;
 public sealed class CartService
 {
     private const string SessionKey = "techrental.cart.v1";
+    private const string SessionStartKey = "techrental.cart.start";
+    private const string SessionEndKey = "techrental.cart.end";
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ApplicationDbContext _db;
     private readonly AvailabilityService _availabilityService;
@@ -25,20 +29,71 @@ public sealed class CartService
         if (quantity is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Số lượng phải từ 1 đến 10.");
         if (startDate.HasValue != endDate.HasValue) throw new ArgumentOutOfRangeException(nameof(startDate), "Vui lòng chọn cả ngày nhận và ngày trả.");
         if (startDate.HasValue) ValidateDateRange(startDate.Value, endDate!.Value);
-        var product = await _db.Products.AsNoTracking().SingleOrDefaultAsync(item => item.Id == productId && item.IsActive, cancellationToken);
-        if (product is null) throw new KeyNotFoundException("Không tìm thấy thiết bị đang hoạt động.");
+        var product = await _db.Products.AsNoTracking().SingleOrDefaultAsync(item => item.Id == productId && item.IsActive, cancellationToken)
+            ?? throw new KeyNotFoundException("Không tìm thấy thiết bị đang hoạt động.");
+
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var items = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+            var existing = items.SingleOrDefault(item => item.ProductId == productId);
+            var resultingQuantity = (existing?.Quantity ?? 0) + quantity;
+            if (resultingQuantity > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Mỗi thiết bị chỉ có thể thêm tối đa 10 chiếc.");
+
+            var range = startDate.HasValue
+                ? (startDate.Value.Date, endDate!.Value.Date)
+                : ExtractValidRange(items);
+            var available = range.HasValue
+                ? (await _availabilityService.CheckAsync(productId, resultingQuantity, range.Value.Item1, range.Value.Item2, cancellationToken)).AvailableQuantity
+                : Math.Max(0, product.TotalQuantity - product.MaintenanceQuantity);
+            if (resultingQuantity > available) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {available} thiết bị khả dụng trong khoảng ngày đã chọn.");
+
+            if (existing is null)
+            {
+                existing = new CartItem
+                {
+                    UserId = userId,
+                    ProductId = productId,
+                    Quantity = resultingQuantity,
+                    StartDate = range?.Item1,
+                    EndDate = range?.Item2,
+                    UpdatedAtUtc = DateTime.UtcNow
+                };
+                _db.CartItems.Add(existing);
+                items.Add(existing);
+            }
+            else
+            {
+                existing.Quantity = resultingQuantity;
+                existing.UpdatedAtUtc = DateTime.UtcNow;
+            }
+
+            if (startDate.HasValue)
+            {
+                var start = startDate.Value.Date;
+                var end = endDate!.Value.Date;
+                foreach (var item in items)
+                {
+                    item.StartDate = start;
+                    item.EndDate = end;
+                    item.UpdatedAtUtc = DateTime.UtcNow;
+                }
+            }
+            await _db.SaveChangesAsync(cancellationToken);
+            return;
+        }
 
         var lines = ReadLines();
         var line = lines.SingleOrDefault(item => item.ProductId == productId);
-        var resultingQuantity = (line?.Quantity ?? 0) + quantity;
-        if (resultingQuantity > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Mỗi thiết bị chỉ có thể thêm tối đa 10 chiếc.");
-        var range = startDate.HasValue ? (startDate.Value, endDate!.Value) : ReadDateRange();
-        var available = range.HasValue
-            ? (await _availabilityService.CheckAsync(productId, resultingQuantity, range.Value.Item1, range.Value.Item2, cancellationToken)).AvailableQuantity
+        var sessionQty = (line?.Quantity ?? 0) + quantity;
+        if (sessionQty > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Mỗi thiết bị chỉ có thể thêm tối đa 10 chiếc.");
+        var sessionRange = startDate.HasValue ? (startDate.Value.Date, endDate!.Value.Date) : ReadDateRange();
+        var sessionAvailable = sessionRange.HasValue
+            ? (await _availabilityService.CheckAsync(productId, sessionQty, sessionRange.Value.Item1, sessionRange.Value.Item2, cancellationToken)).AvailableQuantity
             : Math.Max(0, product.TotalQuantity - product.MaintenanceQuantity);
-        if (resultingQuantity > available) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {available} thiết bị khả dụng trong khoảng ngày đã chọn.");
-        if (line is null) lines.Add(new CartLine { ProductId = productId, Quantity = resultingQuantity });
-        else line.Quantity = resultingQuantity;
+        if (sessionQty > sessionAvailable) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {sessionAvailable} thiết bị khả dụng trong khoảng ngày đã chọn.");
+        if (line is null) lines.Add(new CartLine { ProductId = productId, Quantity = sessionQty });
+        else line.Quantity = sessionQty;
         if (startDate.HasValue) SaveDateRange(startDate.Value, endDate!.Value);
         SaveLines(lines);
     }
@@ -46,42 +101,240 @@ public sealed class CartService
     public async Task UpdateQuantityAsync(int productId, int quantity, CancellationToken cancellationToken = default)
     {
         if (quantity is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(quantity), "Số lượng phải từ 1 đến 10.");
-        var lines = ReadLines();
-        var line = lines.SingleOrDefault(item => item.ProductId == productId) ?? throw new KeyNotFoundException("Thiết bị không có trong giỏ.");
         var product = await _db.Products.AsNoTracking().SingleOrDefaultAsync(item => item.Id == productId && item.IsActive, cancellationToken)
             ?? throw new KeyNotFoundException("Thiết bị không còn hoạt động.");
-        var range = ReadDateRange();
-        var available = range.HasValue
-            ? (await _availabilityService.CheckAsync(productId, quantity, range.Value.Item1, range.Value.Item2, cancellationToken)).AvailableQuantity
+
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var items = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+            var existing = items.SingleOrDefault(item => item.ProductId == productId) ?? throw new KeyNotFoundException("Thiết bị không có trong giỏ.");
+            var range = ExtractValidRange(items);
+            var available = range.HasValue
+                ? (await _availabilityService.CheckAsync(productId, quantity, range.Value.StartDate, range.Value.EndDate, cancellationToken)).AvailableQuantity
+                : Math.Max(0, product.TotalQuantity - product.MaintenanceQuantity);
+            if (quantity > available) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {available} thiết bị khả dụng trong khoảng ngày đã chọn.");
+            existing.Quantity = quantity;
+            existing.UpdatedAtUtc = DateTime.UtcNow;
+            await _db.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var lines = ReadLines();
+        var line = lines.SingleOrDefault(item => item.ProductId == productId) ?? throw new KeyNotFoundException("Thiết bị không có trong giỏ.");
+        var sessionRange = ReadDateRange();
+        var sessionAvailable = sessionRange.HasValue
+            ? (await _availabilityService.CheckAsync(productId, quantity, sessionRange.Value.StartDate, sessionRange.Value.EndDate, cancellationToken)).AvailableQuantity
             : Math.Max(0, product.TotalQuantity - product.MaintenanceQuantity);
-        if (quantity > available) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {available} thiết bị khả dụng trong khoảng ngày đã chọn.");
+        if (quantity > sessionAvailable) throw new ArgumentOutOfRangeException(nameof(quantity), $"Chỉ còn {sessionAvailable} thiết bị khả dụng trong khoảng ngày đã chọn.");
         line.Quantity = quantity;
         SaveLines(lines);
     }
 
-    public (DateTime StartDate, DateTime EndDate)? GetDateRange() => ReadDateRange();
-
-    public void RememberDateRange(DateTime startDate, DateTime endDate)
+    public async Task<(DateTime StartDate, DateTime EndDate)?> GetDateRangeAsync(CancellationToken cancellationToken = default)
     {
-        if (startDate.Date >= VietnamClock.Today && endDate.Date >= startDate.Date && (endDate.Date - startDate.Date).Days <= 89)
-            SaveDateRange(startDate, endDate);
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var items = await _db.CartItems.AsNoTracking()
+                .Where(item => item.UserId == userId && item.StartDate != null && item.EndDate != null)
+                .Select(item => new { item.StartDate, item.EndDate })
+                .ToListAsync(cancellationToken);
+            foreach (var item in items)
+            {
+                if (item.StartDate.HasValue && item.EndDate.HasValue && IsValidRange(item.StartDate.Value, item.EndDate.Value))
+                    return (item.StartDate.Value.Date, item.EndDate.Value.Date);
+            }
+            return null;
+        }
+        return ReadDateRange();
     }
 
-    public void Remove(int productId)
+    public async Task RememberDateRangeAsync(DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
     {
+        if (!IsValidRange(startDate, endDate)) return;
+        var start = startDate.Date;
+        var end = endDate.Date;
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var items = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+            if (items.Count == 0) return;
+            foreach (var item in items)
+            {
+                item.StartDate = start;
+                item.EndDate = end;
+                item.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            await _db.SaveChangesAsync(cancellationToken);
+            return;
+        }
+        SaveDateRange(start, end);
+    }
+
+    public async Task RemoveAsync(int productId, CancellationToken cancellationToken = default)
+    {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var existing = await _db.CartItems.SingleOrDefaultAsync(item => item.UserId == userId && item.ProductId == productId, cancellationToken);
+            if (existing is not null)
+            {
+                _db.CartItems.Remove(existing);
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            return;
+        }
+
         var lines = ReadLines();
         lines.RemoveAll(item => item.ProductId == productId);
         SaveLines(lines);
     }
 
-    public void Clear() => SaveLines([]);
+    public async Task ClearAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var items = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+            if (items.Count > 0)
+            {
+                _db.CartItems.RemoveRange(items);
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+        }
+        SaveLines([]);
+        ClearDateRangeSession();
+    }
 
-    public int GetItemCount() => ReadLines().Sum(item => item.Quantity);
+    public async Task<int> GetItemCountAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            return await _db.CartItems.AsNoTracking()
+                .Where(item => item.UserId == userId && item.Product.IsActive)
+                .SumAsync(item => (int?)item.Quantity, cancellationToken) ?? 0;
+        }
+        return ReadLines().Sum(item => item.Quantity);
+    }
 
-    public IReadOnlyList<CartLine> GetLines() => ReadLines();
+    public async Task<IReadOnlyList<CartLine>> GetLinesAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            return await _db.CartItems.AsNoTracking()
+                .Where(item => item.UserId == userId && item.Product.IsActive)
+                .Select(item => new CartLine { ProductId = item.ProductId, Quantity = item.Quantity })
+                .ToListAsync(cancellationToken);
+        }
+        return ReadLines();
+    }
+
+    public async Task MergeSessionCartIntoUserAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        var sessionLines = ReadLines();
+        var sessionRange = ReadDateRange();
+        if (sessionLines.Count == 0 && !sessionRange.HasValue) return;
+
+        var existingItems = await _db.CartItems.Where(item => item.UserId == userId).ToListAsync(cancellationToken);
+        var activeProductIds = sessionLines.Count == 0
+            ? []
+            : await _db.Products.AsNoTracking()
+                .Where(product => product.IsActive && sessionLines.Select(line => line.ProductId).Contains(product.Id))
+                .Select(product => product.Id)
+                .ToHashSetAsync(cancellationToken);
+
+        var effectiveRange = sessionRange ?? ExtractValidRange(existingItems);
+        foreach (var line in sessionLines)
+        {
+            if (!activeProductIds.Contains(line.ProductId)) continue;
+            var existing = existingItems.SingleOrDefault(item => item.ProductId == line.ProductId);
+            if (existing is null)
+            {
+                existing = new CartItem
+                {
+                    UserId = userId,
+                    ProductId = line.ProductId,
+                    Quantity = Math.Clamp(line.Quantity, 1, 10),
+                    StartDate = effectiveRange?.StartDate,
+                    EndDate = effectiveRange?.EndDate,
+                    UpdatedAtUtc = DateTime.UtcNow
+                };
+                _db.CartItems.Add(existing);
+                existingItems.Add(existing);
+            }
+            else
+            {
+                existing.Quantity = Math.Clamp(existing.Quantity + line.Quantity, 1, 10);
+                existing.UpdatedAtUtc = DateTime.UtcNow;
+            }
+        }
+
+        if (effectiveRange.HasValue)
+        {
+            foreach (var item in existingItems)
+            {
+                item.StartDate = effectiveRange.Value.StartDate;
+                item.EndDate = effectiveRange.Value.EndDate;
+            }
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        SaveLines([]);
+        ClearDateRangeSession();
+    }
 
     public async Task<CartViewModel> GetCartAsync(CancellationToken cancellationToken = default)
     {
+        var userId = GetAuthenticatedCustomerId();
+        if (userId is not null)
+        {
+            var dbItems = await _db.CartItems
+                .Include(item => item.Product).ThenInclude(product => product.Category)
+                .Where(item => item.UserId == userId)
+                .OrderBy(item => item.Product.Name)
+                .ToListAsync(cancellationToken);
+
+            var inactiveItems = dbItems.Where(item => !item.Product.IsActive).ToList();
+            if (inactiveItems.Count > 0)
+            {
+                _db.CartItems.RemoveRange(inactiveItems);
+                await _db.SaveChangesAsync(cancellationToken);
+                dbItems = dbItems.Where(item => item.Product.IsActive).ToList();
+            }
+
+            if (dbItems.Count == 0) return new CartViewModel();
+            var dbRange = ExtractValidRange(dbItems);
+            var dbCartItems = new List<CartLineViewModel>(dbItems.Count);
+            foreach (var item in dbItems)
+            {
+                var available = dbRange.HasValue
+                    ? (await _availabilityService.CheckAsync(item.ProductId, 1, dbRange.Value.StartDate, dbRange.Value.EndDate, cancellationToken)).AvailableQuantity
+                    : Math.Max(0, item.Product.TotalQuantity - item.Product.MaintenanceQuantity);
+                dbCartItems.Add(new CartLineViewModel
+                {
+                    ProductId = item.ProductId,
+                    Name = item.Product.Name,
+                    Model = item.Product.Model,
+                    CategoryName = item.Product.Category.Name,
+                    ImageUrl = ProductImageResolver.Resolve(item.Product),
+                    RentalPricePerDay = item.Product.RentalPricePerDay,
+                    DepositAmount = item.Product.DepositAmount,
+                    Quantity = item.Quantity,
+                    AvailableQuantity = available
+                });
+            }
+
+            return new CartViewModel
+            {
+                StartDate = dbRange?.StartDate,
+                EndDate = dbRange?.EndDate,
+                Items = dbCartItems
+            };
+        }
+
         var lines = ReadLines();
         if (lines.Count == 0) return new CartViewModel();
 
@@ -127,6 +380,26 @@ public sealed class CartService
         };
     }
 
+    private string? GetAuthenticatedCustomerId()
+    {
+        var user = _httpContextAccessor.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true || !user.IsInRole("Customer")) return null;
+        return user.FindFirstValue(ClaimTypes.NameIdentifier);
+    }
+
+    private static (DateTime StartDate, DateTime EndDate)? ExtractValidRange(IEnumerable<CartItem> items)
+    {
+        foreach (var item in items)
+        {
+            if (item.StartDate.HasValue && item.EndDate.HasValue && IsValidRange(item.StartDate.Value, item.EndDate.Value))
+                return (item.StartDate.Value.Date, item.EndDate.Value.Date);
+        }
+        return null;
+    }
+
+    private static bool IsValidRange(DateTime startDate, DateTime endDate) =>
+        startDate.Date >= VietnamClock.Today && endDate.Date >= startDate.Date && (endDate.Date - startDate.Date).Days <= 89;
+
     private List<CartLine> ReadLines()
     {
         var context = _httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP request.");
@@ -151,17 +424,24 @@ public sealed class CartService
     private (DateTime StartDate, DateTime EndDate)? ReadDateRange()
     {
         var context = _httpContextAccessor.HttpContext;
-        var start = context?.Session.GetString("techrental.cart.start");
-        var end = context?.Session.GetString("techrental.cart.end");
-        return DateTime.TryParse(start, out var startDate) && DateTime.TryParse(end, out var endDate)
+        var start = context?.Session.GetString(SessionStartKey);
+        var end = context?.Session.GetString(SessionEndKey);
+        return DateTime.TryParse(start, out var startDate) && DateTime.TryParse(end, out var endDate) && IsValidRange(startDate, endDate)
             ? (startDate.Date, endDate.Date) : null;
     }
 
     private void SaveDateRange(DateTime startDate, DateTime endDate)
     {
         var session = (_httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP request.")).Session;
-        session.SetString("techrental.cart.start", startDate.Date.ToString("yyyy-MM-dd"));
-        session.SetString("techrental.cart.end", endDate.Date.ToString("yyyy-MM-dd"));
+        session.SetString(SessionStartKey, startDate.Date.ToString("yyyy-MM-dd"));
+        session.SetString(SessionEndKey, endDate.Date.ToString("yyyy-MM-dd"));
+    }
+
+    private void ClearDateRangeSession()
+    {
+        var session = _httpContextAccessor.HttpContext?.Session;
+        session?.Remove(SessionStartKey);
+        session?.Remove(SessionEndKey);
     }
 
     private static void ValidateDateRange(DateTime startDate, DateTime endDate)
