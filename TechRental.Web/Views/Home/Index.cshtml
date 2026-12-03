@@ -12,13 +12,27 @@
         <div class="eyebrow"><span class="eyebrow-dot"></span> THIẾT BỊ CHUẨN · TRẢI NGHIỆM THẬT</div>
         <h1>Ý tưởng lớn.<br /><span>Thiết bị sẵn sàng.</span></h1>
         <p class="hero-description">Thuê máy ảnh, ống kính, flycam và thiết bị sáng tạo theo ngày. Chọn đúng gear cho dự án của bạn, không cần đầu tư cả gia tài.</p>
+        <form class="home-quick-search" method="get" asp-controller="Catalog" asp-action="Index" role="search">
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <input type="search" name="q" placeholder="Bạn đang tìm thiết bị nào?" aria-label="Tìm thiết bị cho thuê" />
+            <button type="submit">Tìm thiết bị <i class="bi bi-arrow-right"></i></button>
+        </form>
+        @if (Model.Categories.Count > 0)
+        {
+            <div class="home-category-shortcuts" aria-label="Danh mục phổ biến">
+                <span>Phổ biến:</span>
+                @foreach (var category in Model.Categories.Take(3))
+                {
+                    <a asp-controller="Catalog" asp-action="Index" asp-route-categoryId="@category.Id">@category.Name</a>
+                }
+            </div>
+        }
         <div class="hero-actions">
-            <a class="btn btn-cyan" asp-controller="Catalog" asp-action="Index">Khám phá thiết bị <i class="bi bi-arrow-up-right"></i></a>
             <a class="hero-secondary-link" href="#how-it-works"><i class="bi bi-play-circle"></i> Cách thuê đơn giản</a>
         </div>
         <div class="hero-trust">
-            <div class="avatar-stack"><span>H</span><span>M</span><span>A</span><span><i class="bi bi-plus"></i></span></div>
-            <div><strong>Được tin dùng bởi cộng đồng sáng tạo</strong><small>Thiết bị kiểm tra kỹ trước mỗi lượt thuê</small></div>
+            <div class="hero-trust-icon"><i class="bi bi-shield-check"></i></div>
+            <div><strong>Thuê rõ ràng, yên tâm sử dụng</strong><small>Xem lịch trống, giá thuê và tiền cọc trước khi đặt</small></div>
         </div>
     </div>
     <div class="hero-visual">

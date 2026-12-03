@@ -13,6 +13,11 @@
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
 <body>
+    @{
+        var activeController = ViewContext.RouteData.Values["controller"]?.ToString();
+        var activeAction = ViewContext.RouteData.Values["action"]?.ToString();
+        string PublicNavClass(string controller, string? action = null) => activeController == controller && (action == null || activeAction == action) ? "nav-item-link active" : "nav-item-link";
+    }
     <div class="announcement-bar"><span><i class="bi bi-stars"></i> Đồ nghề tốt cho những ý tưởng không giới hạn</span><a asp-controller="Catalog" asp-action="Index">Khám phá bộ sưu tập <i class="bi bi-arrow-right"></i></a></div>
     <header class="site-header">
         <nav class="main-nav container">
@@ -20,11 +25,11 @@
             @if (!User.IsInRole("Admin") && !User.IsInRole("Staff")) { <div class="mobile-cart-action">@await Component.InvokeAsync("CartCount")</div> }
             <button class="mobile-menu-button" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavLinks" aria-controls="mainNavLinks" aria-expanded="false" aria-label="Mở menu"><i class="bi bi-list"></i></button>
             <div class="nav-links collapse" id="mainNavLinks">
-                <a asp-controller="Home" asp-action="Index">Trang chủ</a>
-                <a asp-controller="Catalog" asp-action="Index">Thiết bị</a>
-                @if (User.IsInRole("Customer")) { <a asp-controller="Booking" asp-action="MyOrders">Đơn thuê của tôi</a> }
-                <a asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Cách thuê</a>
-                <a asp-controller="Home" asp-action="Index" asp-fragment="footer">Liên hệ</a>
+                <a class="@PublicNavClass("Home", "Index")" asp-controller="Home" asp-action="Index">Trang chủ</a>
+                <a class="@PublicNavClass("Catalog")" asp-controller="Catalog" asp-action="Index">Thiết bị</a>
+                @if (User.IsInRole("Customer")) { <a class="@PublicNavClass("Booking", "MyOrders")" asp-controller="Booking" asp-action="MyOrders">Đơn thuê của tôi</a> }
+                <a class="nav-item-link" asp-controller="Home" asp-action="Index" asp-fragment="how-it-works">Cách thuê</a>
+                <a class="nav-item-link" asp-controller="Home" asp-action="Index" asp-fragment="footer">Liên hệ</a>
                 <div class="mobile-nav-actions">
                     @if (User.Identity?.IsAuthenticated == true)
                     {
