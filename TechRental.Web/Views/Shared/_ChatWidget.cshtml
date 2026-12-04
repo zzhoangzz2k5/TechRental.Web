@@ -1,0 +1,78 @@
+@{
+    var isInternal = User.Identity?.IsAuthenticated == true && (User.IsInRole("Admin") || User.IsInRole("Staff"));
+}
+@if (isInternal)
+{
+    <a class="tr-chat-admin-shortcut" asp-controller="SupportAdmin" asp-action="Index" title="Mở hộp thư hỗ trợ khách hàng">
+        <i class="bi bi-headset"></i>
+        <span>Hỗ trợ khách hàng</span>
+    </a>
+}
+else
+{
+    <div id="trChatRoot" class="tr-chat-root" data-authenticated="@(User.IsInRole("Customer") ? "true" : "false")">
+        <button id="trChatFab" class="tr-chat-fab" type="button" aria-label="Mở hộp thoại tư vấn TechRental" aria-expanded="false" aria-controls="trChatPanel">
+            <i class="bi bi-chat-dots-fill"></i>
+            <span>Tư vấn ngay</span>
+            <span id="trChatFabUnread" class="tr-chat-dot d-none" aria-hidden="true"></span>
+        </button>
+
+        <section id="trChatPanel" class="tr-chat-panel d-none" role="dialog" aria-label="Chatbox tư vấn TechRental">
+            <header class="tr-chat-header">
+                <div>
+                    <strong>TechRental Hỗ trợ</strong>
+                    <small id="trChatStatusSub">Chọn AI trả lời nhanh hoặc nhân viên tư vấn</small>
+                </div>
+                <button id="trChatClose" class="tr-chat-close" type="button" aria-label="Đóng hộp thoại">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </header>
+
+            <div class="tr-chat-mode-switch" role="tablist" aria-label="Chọn hình thức trò chuyện">
+                <button id="trModeAiBtn" type="button" class="tr-mode-btn active" role="tab" aria-selected="true" data-chat-mode="ai">
+                    <span class="tr-mode-title"><i class="bi bi-stars"></i> Chat với AI</span>
+                    <small>Nhanh &amp; phản hồi ngay</small>
+                </button>
+                <button id="trModeStaffBtn" type="button" class="tr-mode-btn" role="tab" aria-selected="false" data-chat-mode="staff">
+                    <span class="tr-mode-title"><i class="bi bi-headset"></i> Chat với nhân viên <span id="trStaffTabUnread" class="tr-chat-dot d-none"></span></span>
+                    <small>Tư vấn rõ ràng, chuyên sâu</small>
+                </button>
+            </div>
+
+            <!-- AI Pane -->
+            <div id="trAiPane" class="tr-chat-pane">
+                <div id="trAiMessages" class="tr-chat-messages"></div>
+                <div id="trAiSuggestions" class="tr-chat-chips"></div>
+                <div class="tr-chat-handoff">
+                    <button id="trSwitchToStaffLink" type="button" class="tr-handoff-link">
+                        Cần tư vấn chuyên sâu? Chat với nhân viên <i class="bi bi-arrow-right"></i>
+                    </button>
+                </div>
+                <form id="trAiForm" class="tr-chat-composer">
+                    <input id="trAiInput" type="text" class="form-control form-control-sm" placeholder="Hỏi giá thiết bị, cách thuê, đặt cọc 30%..." maxlength="600" autocomplete="off" />
+                    <button id="trAiSendBtn" type="submit" class="btn btn-cyan btn-sm" aria-label="Gửi cho AI"><i class="bi bi-send-fill"></i></button>
+                </form>
+            </div>
+
+            <!-- Staff Pane -->
+            <div id="trStaffPane" class="tr-chat-pane d-none">
+                <div id="trStaffSessionBar" class="tr-staff-session-bar d-none">
+                    <span><i class="bi bi-circle-fill tr-online-dot"></i> Đang trò chuyện với nhân viên</span>
+                    <button id="trStaffLeaveBtn" type="button" class="tr-leave-btn">
+                        <i class="bi bi-box-arrow-right"></i> Rời cuộc trò chuyện
+                    </button>
+                </div>
+                <div id="trStaffMessages" class="tr-chat-messages"></div>
+                <div id="trStaffGuestFields" class="tr-staff-guest-fields d-none">
+                    <input id="trStaffGuestName" type="text" class="form-control form-control-sm" placeholder="Tên của bạn (bắt buộc)" maxlength="150" />
+                    <input id="trStaffGuestEmail" type="email" class="form-control form-control-sm" placeholder="Email hoặc SĐT (không bắt buộc)" maxlength="150" />
+                </div>
+                <div id="trStaffError" class="tr-chat-error d-none"></div>
+                <form id="trStaffForm" class="tr-chat-composer">
+                    <input id="trStaffInput" type="text" class="form-control form-control-sm" placeholder="Nhập câu hỏi gửi nhân viên tư vấn..." maxlength="2000" autocomplete="off" />
+                    <button id="trStaffSendBtn" type="submit" class="btn btn-cyan btn-sm" aria-label="Gửi cho nhân viên"><i class="bi bi-send-fill"></i></button>
+                </form>
+            </div>
+        </section>
+    </div>
+}

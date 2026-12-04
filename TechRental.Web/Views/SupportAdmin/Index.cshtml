@@ -1,0 +1,222 @@
+@using TechRental.Web.Modules.Chat
+@{
+    ViewData["Title"] = "Hỗ trợ tư vấn khách hàng";
+    Layout = "_AdminLayout";
+    var conversations = ViewBag.Conversations as IReadOnlyList<StaffConversationSummaryDto> ?? Array.Empty<StaffConversationSummaryDto>();
+    var selected = ViewBag.SelectedConversation as StaffConversationDetailDto;
+}
+<div class="admin-page-heading">
+    <div>
+        <p class="eyebrow">CHĂM SÓC KHÁCH HÀNG REALTIME</p>
+        <h1>Hộp thư hỗ trợ tư vấn</h1>
+        <p>Nhận và phản hồi tin nhắn trực tiếp từ mục “Chat với nhân viên” của khách hàng.</p>
+    </div>
+    <a class="btn btn-outline-dark" asp-controller="OrderProcess" asp-action="Index">Xem đơn thuê</a>
+</div>
+
+<div class="support-admin-layout" id="supportAdminApp" data-selected-id="@(selected?.Id.ToString() ?? "")">
+    <aside class="admin-panel support-conv-list-panel">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="mb-0">Khách đang nhắn</h2>
+            <span id="supportConvCount" class="badge text-bg-secondary">@conversations.Count</span>
+        </div>
+        <div id="supportConvList" class="support-conv-list">
+            @if (conversations.Count == 0)
+            {
+                <p class="text-muted small mb-0">Chưa có khách hàng nào gửi yêu cầu tư vấn.</p>
+            }
+            else
+            {
+                @foreach (var conv in conversations)
+                {
+                    var active = selected?.Id == conv.Id;
+                    <a class="support-conv-item @(active ? "active" : "")" data-conv-id="@conv.Id" href="@Url.Action("Index", "SupportAdmin", new { id = conv.Id })">
+                        <div class="d-flex justify-content-between align-items-center gap-2">
+                            <strong>@conv.CustomerName</strong>
+                            <small class="text-muted">@conv.LastMessageAtDisplay</small>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center gap-2 mt-1">
+                            <span class="support-conv-preview">@conv.LastMessagePreview</span>
+                            @if (conv.HasUnreadForStaff)
+                            {
+                                <span class="badge rounded-pill text-bg-danger">Mới</span>
+                            }
+                        </div>
+                    </a>
+                }
+            }
+        </div>
+    </aside>
+
+    <section class="admin-panel support-thread-panel">
+        @if (selected is null)
+        {
+            <div id="supportEmptyState" class="text-center text-muted py-5">
+                <i class="bi bi-chat-square-text fs-1 d-block mb-2"></i>
+                Chọn một cuộc trò chuyện bên trái hoặc chờ khách hàng nhắn tin.
+            </div>
+        }
+        else
+        {
+            <div class="support-thread-header">
+                <div>
+                    <h2 id="supportThreadCustomer" class="mb-0">@selected.CustomerName</h2>
+                    <small id="supportThreadMeta" class="text-muted">@(string.IsNullOrWhiteSpace(selected.CustomerEmail) ? "Khách vãng lai" : selected.CustomerEmail) · @(selected.IsRegisteredCustomer ? "Tài khoản thành viên" : "Khách chưa đăng nhập")</small>
+                </div>
+            </div>
+
+            @if (selected.RecentOrders.Count > 0)
+            {
+                <div class="support-customer-orders mb-3">
+                    <small class="text-muted d-block mb-1 fw-semibold">Đơn thuê gần đây của khách:</small>
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var order in selected.RecentOrders)
+                        {
+                            <a class="badge text-bg-light border text-decoration-none text-dark" asp-controller="OrderProcess" asp-action="Details" asp-route-id="@order.Id">
+                                @order.OrderCode · @order.StatusText · @order.TotalAmount.ToString("N0")đ
+                            </a>
+                        }
+                    </div>
+                </div>
+            }
+
+            <div id="supportThreadMessages" class="support-thread-messages">
+                @foreach (var msg in selected.Messages)
+                {
+                    <div class="support-msg @(msg.IsFromStaff ? "from-staff" : "from-customer")" data-msg-id="@msg.Id">
+                        <div class="support-msg-meta"><strong>@msg.SenderName</strong> · <span>@msg.SentAtDisplay</span></div>
+                        <div class="support-msg-body">@msg.Content</div>
+                    </div>
+                }
+            </div>
+
+            <div id="supportReplyError" class="alert alert-danger py-2 px-3 small mt-2 d-none"></div>
+            <form id="supportReplyForm" class="support-reply-form mt-3">
+                <input id="supportReplyInput" type="text" class="form-control" placeholder="Nhập phản hồi chuyên sâu cho khách hàng..." maxlength="2000" autocomplete="off" />
+                <button id="supportReplyBtn" type="submit" class="btn btn-dark">Gửi phản hồi</button>
+            </form>
+        }
+    </section>
+</div>
+
+@section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/@@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+<script>
+(() => {
+    const app = document.getElementById('supportAdminApp');
+    if (!app) return;
+    let selectedId = Number(app.dataset.selectedId || 0);
+    const messagesEl = document.getElementById('supportThreadMessages');
+    const convListEl = document.getElementById('supportConvList');
+    const convCountEl = document.getElementById('supportConvCount');
+    const replyForm = document.getElementById('supportReplyForm');
+    const replyInput = document.getElementById('supportReplyInput');
+    const replyError = document.getElementById('supportReplyError');
+
+    const escapeHtml = str => (str || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+    const scrollBottom = () => {
+        if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+    };
+    scrollBottom();
+
+    const appendMessageIfNew = msg => {
+        if (!messagesEl || !msg || Number(msg.conversationId) !== selectedId) return;
+        if (messagesEl.querySelector(`[data-msg-id="${msg.id}"]`)) return;
+        const div = document.createElement('div');
+        div.className = `support-msg ${msg.isFromStaff ? 'from-staff' : 'from-customer'}`;
+        div.dataset.msgId = msg.id;
+        div.innerHTML = `<div class="support-msg-meta"><strong>${escapeHtml(msg.senderName)}</strong> · <span>${escapeHtml(msg.sentAtDisplay)}</span></div><div class="support-msg-body">${escapeHtml(msg.content)}</div>`;
+        messagesEl.appendChild(div);
+        scrollBottom();
+    };
+
+    const refreshInbox = async () => {
+        try {
+            const res = await fetch('/api/chat/admin/conversations');
+            if (!res.ok) return;
+            const data = await res.json();
+            if (convCountEl) convCountEl.textContent = data.conversations.length;
+            if (convListEl) {
+                if (data.conversations.length === 0) {
+                    convListEl.innerHTML = '<p class="text-muted small mb-0">Chưa có khách hàng nào gửi yêu cầu tư vấn.</p>';
+                } else {
+                    convListEl.innerHTML = data.conversations.map(c => `
+                        <a class="support-conv-item ${c.id === selectedId ? 'active' : ''}" data-conv-id="${c.id}" href="/quan-tri/ho-tro?id=${c.id}">
+                            <div class="d-flex justify-content-between align-items-center gap-2">
+                                <strong>${escapeHtml(c.customerName)}</strong>
+                                <small class="text-muted">${escapeHtml(c.lastMessageAtDisplay)}</small>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center gap-2 mt-1">
+                                <span class="support-conv-preview">${escapeHtml(c.lastMessagePreview)}</span>
+                                ${c.hasUnreadForStaff && c.id !== selectedId ? '<span class="badge rounded-pill text-bg-danger">Mới</span>' : ''}
+                            </div>
+                        </a>`).join('');
+                }
+            }
+
+            if (selectedId > 0) {
+                const detailRes = await fetch(`/api/chat/admin/conversations/${selectedId}`);
+                if (detailRes.ok) {
+                    const detail = await detailRes.json();
+                    detail.messages.forEach(appendMessageIfNew);
+                }
+            }
+        } catch { }
+    };
+
+    if (replyForm && selectedId > 0) {
+        replyForm.addEventListener('submit', async e => {
+            e.preventDefault();
+            replyError.classList.add('d-none');
+            const text = replyInput.value.trim();
+            if (!text) return;
+            replyInput.disabled = true;
+            try {
+                const res = await fetch(`/api/chat/admin/conversations/${selectedId}/reply`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ content: text })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    replyError.textContent = data.message || 'Không gửi được phản hồi.';
+                    replyError.classList.remove('d-none');
+                } else {
+                    replyInput.value = '';
+                    appendMessageIfNew(data.message);
+                    refreshInbox();
+                }
+            } catch {
+                replyError.textContent = 'Mất kết nối máy chủ, vui lòng thử lại.';
+                replyError.classList.remove('d-none');
+            } finally {
+                replyInput.disabled = false;
+                replyInput.focus();
+            }
+        });
+    }
+
+    if (window.signalR) {
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl('/hubs/support-chat')
+            .withAutomaticReconnect()
+            .build();
+        connection.on('ReceiveMessage', msg => {
+            appendMessageIfNew(msg);
+            refreshInbox();
+        });
+        connection.on('StaffInboxUpdated', () => refreshInbox());
+        const startHub = async () => {
+            try {
+                await connection.start();
+                if (selectedId > 0) await connection.invoke('JoinConversation', selectedId, null);
+            } catch { }
+        };
+        startHub();
+    }
+
+    window.setInterval(refreshInbox, 3500);
+})();
+</script>
+}

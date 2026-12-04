@@ -46,7 +46,8 @@ public sealed class BookingController : Controller
                 var pendingOrders = await _db.RentalOrders.AsNoTracking()
                     .Where(order => order.UserId == user.Id
                         && order.Status == OrderStatus.Pending
-                        && !order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
+                        && !order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit
+                            && (payment.Status == PaymentStatus.Succeeded || payment.ProviderTransactionCode == "CUSTOMER-REPORTED-PAID")))
                     .Include(order => order.Details).ThenInclude(detail => detail.Product)
                     .Include(order => order.PaymentTransactions)
                     .OrderByDescending(order => order.CreatedAtUtc)

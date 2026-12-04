@@ -87,6 +87,7 @@
             <div class="rental-card-list">@foreach (var order in upcomingOrders)
             {
                 var initialPaid = order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded);
+                var customerReportedPaid = order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.ProviderTransactionCode == "CUSTOMER-REPORTED-PAID");
                 var pendingPayment = order.PaymentTransactions
                     .Where(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status is PaymentStatus.Pending or PaymentStatus.Failed)
                     .OrderByDescending(payment => payment.Status == PaymentStatus.Pending)
@@ -94,10 +95,16 @@
                     .FirstOrDefault();
                 var paymentDeadlineUtc = policy.GetPaymentDeadlineUtc(order);
                 var paymentDeadlineVn = VietnamClock.FromUtc(paymentDeadlineUtc);
-                <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : "Chờ thanh toán & xác nhận")</span></div>
+                <article class="customer-rental-card upcoming-rental-card"><div class="customer-rental-top"><div><span class="order-code-label">MÃ ĐƠN</span><strong>@order.OrderCode</strong></div><span class="status-badge @(order.Status == OrderStatus.Confirmed ? "status-confirmed" : "")">@(order.Status == OrderStatus.Confirmed ? "Đã xác nhận" : customerReportedPaid ? "Đã báo thanh toán · chờ cửa hàng xác nhận" : "Chờ thanh toán & xác nhận")</span></div>
                     <div class="customer-rental-products">@foreach (var detail in order.Details) { <div><span>@detail.Product.Name</span><strong>×@detail.Quantity</strong></div> }</div>
                     <div class="upcoming-dates"><div><span>NGÀY NHẬN</span><strong>@order.StartDate.ToString("dd/MM/yyyy")</strong></div><i class="bi bi-arrow-right"></i><div><span>NGÀY TRẢ DỰ KIẾN</span><strong>@order.EndDate.ToString("dd/MM/yyyy")</strong></div></div>
-                    @if (order.Status == OrderStatus.Pending && !initialPaid)
+                    @if (order.Status == OrderStatus.Pending && !initialPaid && customerReportedPaid)
+                    {
+                        <div class="alert alert-info py-2 px-3 small mt-2 mb-0">
+                            <i class="bi bi-check-circle"></i> Bạn đã xác nhận thanh toán. Cửa hàng đang đối soát và sẽ xác nhận đơn sớm nhất.
+                        </div>
+                    }
+                    else if (order.Status == OrderStatus.Pending && !initialPaid)
                     {
                         <div class="alert alert-warning py-2 px-3 small mt-2 mb-0" data-payment-deadline-utc="@paymentDeadlineUtc.ToString("O")">
                             <i class="bi bi-clock-history"></i> Thanh toán trước <strong>@paymentDeadlineVn.ToString("HH:mm dd/MM")</strong> (còn <strong data-countdown-text>--:--</strong>) để không bị tự hủy đơn.
@@ -107,7 +114,7 @@
                     @if (order.Status == OrderStatus.Pending && !order.PaymentTransactions.Any(payment => payment.Status == PaymentStatus.Succeeded))
                     {
                         <div class="d-flex flex-wrap gap-2 mt-2">
-                            @if (pendingPayment is not null)
+                            @if (!customerReportedPaid && pendingPayment is not null)
                             {
                                 <a class="btn btn-outline-cyan btn-sm" asp-controller="Payment" asp-action="Choose" asp-route-paymentId="@pendingPayment.Id">Thanh toán bằng cách khác</a>
                             }

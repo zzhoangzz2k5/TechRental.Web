@@ -6,6 +6,7 @@ using TechRental.Web.Domain.Entities;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllersWithViews();
+builder.Services.AddSignalR();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddSession(options =>
@@ -69,6 +70,9 @@ builder.Services.AddScoped<TechRental.Web.Modules.Operations.HandoverPrintServic
 builder.Services.AddScoped<TechRental.Web.Modules.Operations.OverdueCheckService>();
 builder.Services.AddScoped<TechRental.Web.Modules.Auth.RegisterService>();
 builder.Services.AddScoped<TechRental.Web.Modules.Auth.ProfileKycService>();
+builder.Services.Configure<TechRental.Web.Modules.Chat.AiChatOptions>(builder.Configuration.GetSection("AiChat"));
+builder.Services.AddHttpClient<TechRental.Web.Modules.Chat.AiChatService>();
+builder.Services.AddScoped<TechRental.Web.Modules.Chat.SupportChatService>();
 
 var app = builder.Build();
 
@@ -97,5 +101,6 @@ app.MapControllerRoute(
 app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Home}/{action=Index}/{id?}");
+app.MapHub<TechRental.Web.Modules.Chat.SupportChatHub>("/hubs/support-chat");
 
 app.Run();

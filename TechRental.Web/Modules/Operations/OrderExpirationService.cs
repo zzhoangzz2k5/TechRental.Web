@@ -36,7 +36,8 @@ public sealed class OrderExpirationService
             .Include(order => order.PaymentTransactions)
             .Where(order => order.Status == OrderStatus.Pending
                 && order.CreatedAtUtc <= cutoffUtc
-                && !order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
+                && !order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit
+                    && (payment.Status == PaymentStatus.Succeeded || payment.ProviderTransactionCode == "CUSTOMER-REPORTED-PAID")))
             .ToListAsync(cancellationToken);
 
         if (expiredOrders.Count == 0) return 0;
@@ -65,7 +66,8 @@ public sealed class OrderExpirationService
         if (order is null || order.Status != OrderStatus.Pending || !_policy.IsPaymentExpired(order))
             return false;
 
-        if (order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit && payment.Status == PaymentStatus.Succeeded))
+        if (order.PaymentTransactions.Any(payment => payment.Type == PaymentType.RentalAndDeposit
+            && (payment.Status == PaymentStatus.Succeeded || payment.ProviderTransactionCode == "CUSTOMER-REPORTED-PAID")))
             return false;
 
         MarkOrderExpired(order);

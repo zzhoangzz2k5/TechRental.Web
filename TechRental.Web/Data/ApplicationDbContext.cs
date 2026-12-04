@@ -21,6 +21,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<RentalExtensionRequest> RentalExtensionRequests => Set<RentalExtensionRequest>();
     public DbSet<OrderAccessoryChecklist> OrderAccessoryChecklists => Set<OrderAccessoryChecklist>();
     public DbSet<CartItem> CartItems => Set<CartItem>();
+    public DbSet<ChatConversation> ChatConversations => Set<ChatConversation>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -136,6 +138,26 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.HasOne(x => x.User).WithMany(x => x.CartItems).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(x => new { x.UserId, x.ProductId }).IsUnique();
+        });
+
+        builder.Entity<ChatConversation>(entity =>
+        {
+            entity.Property(x => x.CustomerName).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.CustomerEmail).HasMaxLength(150);
+            entity.Property(x => x.GuestToken).HasMaxLength(80);
+            entity.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(x => x.UserId);
+            entity.HasIndex(x => x.GuestToken);
+            entity.HasIndex(x => x.LastMessageAtUtc);
+        });
+
+        builder.Entity<ChatMessage>(entity =>
+        {
+            entity.Property(x => x.SenderName).HasMaxLength(150).IsRequired();
+            entity.Property(x => x.SenderUserId).HasMaxLength(450);
+            entity.Property(x => x.Content).HasMaxLength(2000).IsRequired();
+            entity.HasOne(x => x.Conversation).WithMany(x => x.Messages).HasForeignKey(x => x.ConversationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(x => new { x.ConversationId, x.Id });
         });
 
     }
