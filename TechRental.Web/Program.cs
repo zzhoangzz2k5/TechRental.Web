@@ -16,8 +16,9 @@ builder.Services.AddSession(options =>
     options.Cookie.IsEssential = true;
     options.IdleTimeout = TimeSpan.FromHours(8);
 });
+var resolvedConnectionString = ResolveSqlConnectionString(builder.Configuration);
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseSqlServer(resolvedConnectionString));
 
 builder.Services
     .AddIdentity<ApplicationUser, IdentityRole>(options =>
@@ -104,3 +105,57 @@ app.MapControllerRoute(
 app.MapHub<TechRental.Web.Modules.Chat.SupportChatHub>("/hubs/support-chat");
 
 app.Run();
+
+static string ResolveSqlConnectionString(IConfiguration configuration)
+{
+    var primary = configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("Connection string 'DefaultConnection' is missing.");
+    var fallback = configuration.GetConnectionString("LocalFallbackConnection");
+    if (string.IsNullOrWhiteSpace(fallback))
+    {
+        return primary;
+    }
+
+    try
+    {
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(primary);
+        var dataSource = builder.DataSource ?? string.Empty;
+        if (dataSource.Contains("(localdb)", StringComparison.OrdinalIgnoreCase))
+        {
+            return primary;
+        }
+
+        var parts = dataSource.Split(',', 2, StringSplitOptions.TrimEntries);
+        var hostPart = parts[0].Split('\\', 2, StringSplitOptions.TrimEntries)[0];
+        if (string.IsNullOrWhiteSpace(hostPart) || hostPart == ".")
+        {
+            hostPart = "127.0.0.1";
+        }
+
+        var port = parts.Length > 1 && int.TryParse(parts[1], out var parsedPort) ? parsedPort : 1433;
+        using (var tcp = new System.Net.Sockets.TcpClient())
+        {
+            if (!tcp.ConnectAsync(hostPart, port).Wait(TimeSpan.FromMilliseconds(1500)))
+            {
+                Console.WriteLine($"[TechRental DB] Primary SQL '{dataSource}' timed out after 1.5s -> switching to LocalFallbackConnection ((localdb)\\MSSQLLocalDB).");
+                return fallback;
+            }
+        }
+
+        var probeBuilder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(primary)
+        {
+            InitialCatalog = "master",
+            ConnectTimeout = 2,
+            Pooling = false
+        };
+        using var conn = new Microsoft.Data.SqlClient.SqlConnection(probeBuilder.ConnectionString);
+        conn.Open();
+        Console.WriteLine($"[TechRental DB] Connected to primary SQL Server '{dataSource}'.");
+        return primary;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[TechRental DB] Primary SQL unavailable ({ex.GetBaseException().Message}) -> switching to LocalFallbackConnection ((localdb)\\MSSQLLocalDB).");
+        return fallback;
+    }
+}
