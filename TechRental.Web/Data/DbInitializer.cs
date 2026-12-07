@@ -25,10 +25,53 @@ public class DbInitializer
         await _db.Database.MigrateAsync(cancellationToken);
         await SeedRolesAsync();
         await SeedBootstrapAdminAsync();
+        await SeedDemoUsersAsync();
         await SeedCatalogAsync(cancellationToken);
         await SeedExtendedCatalogAsync(cancellationToken);
         await NormalizeBrokenProductImagesAsync(cancellationToken);
         await SeedCouponsAsync(cancellationToken);
+    }
+
+    private async Task SeedDemoUsersAsync()
+    {
+        var demoAccounts = new (string Email, string FullName, string Role, string? Phone, string? Address, string? IdentityCardNumber)[]
+        {
+            ("admin@techrental.vn", "Quản trị viên Demo", "Admin", "0901000001", null, null),
+            ("staff@techrental.vn", "Nhân viên Vận hành Demo", "Staff", "0901000002", null, null),
+            ("customer@techrental.vn", "Nguyễn Văn Khách", "Customer", "0901234567", "475A Điện Biên Phủ, Phường 25, Bình Thạnh, TP.HCM", "079205012345")
+        };
+
+        foreach (var (email, fullName, role, phone, address, cccd) in demoAccounts)
+        {
+            var user = await _userManager.FindByEmailAsync(email);
+            if (user is null)
+            {
+                user = new ApplicationUser
+                {
+                    UserName = email,
+                    Email = email,
+                    EmailConfirmed = true,
+                    FullName = fullName,
+                    PhoneNumber = phone,
+                    Address = address,
+                    IdentityCardNumber = cccd
+                };
+                var createResult = await _userManager.CreateAsync(user, "TechRental123");
+                if (!createResult.Succeeded)
+                {
+                    throw new InvalidOperationException($"Không thể tạo tài khoản demo '{email}': {string.Join("; ", createResult.Errors.Select(e => e.Description))}");
+                }
+            }
+
+            if (!await _userManager.IsInRoleAsync(user, role))
+            {
+                var roleResult = await _userManager.AddToRoleAsync(user, role);
+                if (!roleResult.Succeeded)
+                {
+                    throw new InvalidOperationException($"Không thể gán quyền '{role}' cho '{email}': {string.Join("; ", roleResult.Errors.Select(e => e.Description))}");
+                }
+            }
+        }
     }
 
     private async Task SeedBootstrapAdminAsync()
@@ -370,13 +413,13 @@ public class DbInitializer
 
     private async Task SeedCouponsAsync(CancellationToken cancellationToken)
     {
-        if (await _db.Coupons.AnyAsync(cancellationToken))
-        {
-            return;
-        }
+        var existingCodes = await _db.Coupons
+            .Select(c => c.Code.ToUpper())
+            .ToHashSetAsync(cancellationToken);
 
         var now = DateTime.UtcNow;
-        _db.Coupons.AddRange(
+        var defaultCoupons = new[]
+        {
             new Coupon
             {
                 Code = "TECH10", Description = "Giảm 10% tiền thuê", DiscountPercent = 10m,
@@ -388,8 +431,28 @@ public class DbInitializer
                 Code = "WELCOME15", Description = "Ưu đãi khách hàng mới", DiscountPercent = 15m,
                 MaximumDiscountAmount = 1500000m, MinimumOrderAmount = 1000000m,
                 StartsAtUtc = now.AddDays(-1), EndsAtUtc = now.AddYears(1), IsActive = true
-            });
+            },
+            new Coupon
+            {
+                Code = "RENTAL20", Description = "Giảm 20% tiền thuê", DiscountPercent = 20m,
+                MaximumDiscountAmount = 500000m, MinimumOrderAmount = 250000m,
+                StartsAtUtc = now.AddDays(-1), EndsAtUtc = now.AddYears(1), IsActive = true
+            },
+            new Coupon
+            {
+                Code = "WINDY", Description = "Ưu đãi khách hàng VIP", DiscountPercent = 50m,
+                MaximumDiscountAmount = 1000000m, MinimumOrderAmount = 5000000m,
+                StartsAtUtc = now.AddDays(-1), EndsAtUtc = now.AddYears(1), IsActive = true
+            }
+        };
 
+        var toAdd = defaultCoupons.Where(c => !existingCodes.Contains(c.Code)).ToList();
+        if (toAdd.Count == 0)
+        {
+            return;
+        }
+
+        _db.Coupons.AddRange(toAdd);
         await _db.SaveChangesAsync(cancellationToken);
     }
 }
