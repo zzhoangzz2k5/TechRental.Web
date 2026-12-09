@@ -31,6 +31,13 @@
         <form asp-action="RecordDepositRefund" asp-route-id="@Model.Id" method="post"><button class="btn btn-warning">Ghi nhận đã hoàn cọc</button>@Html.AntiForgeryToken()</form>
     </section>
 }
+@if (Model.Status == OrderStatus.Returned && !Model.PaymentTransactions.Any(payment => (payment.Type == PaymentType.Refund || payment.Type == PaymentType.Penalty) && payment.Status == PaymentStatus.Pending) && (Model.RefundAmount <= 0 || Model.PaymentTransactions.Any(payment => payment.Type == PaymentType.Refund && payment.Status == PaymentStatus.Succeeded)))
+{
+    <section class="admin-panel d-flex flex-wrap align-items-center justify-content-between gap-3 border border-success">
+        <div><h2 class="mb-1 text-success">Các khoản quyết toán đã được xử lý</h2><p class="text-muted mb-0">Không còn khoản hoàn cọc hoặc phí phạt nào đang chờ. Nhấn nút bên cạnh để hoàn tất đơn sang trạng thái Completed.</p></div>
+        <form asp-action="CompleteSettlement" asp-route-id="@Model.Id" method="post"><button class="btn btn-success">Hoàn tất quyết toán</button>@Html.AntiForgeryToken()</form>
+    </section>
+}
 @if (Model.Status is OrderStatus.Pending or OrderStatus.Confirmed)
 {
     <section class="admin-panel border border-danger-subtle"><div class="d-flex flex-wrap align-items-center justify-content-between gap-3"><p class="mb-0">Đơn chưa bàn giao có thể hủy để giải phóng lịch thiết bị.</p><form asp-action="Cancel" asp-route-id="@Model.Id" method="post">@Html.AntiForgeryToken()<button class="btn btn-outline-danger" type="submit">Hủy đơn chưa bàn giao</button></form></div></section>

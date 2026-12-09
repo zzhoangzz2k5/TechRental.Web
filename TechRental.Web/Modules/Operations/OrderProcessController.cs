@@ -227,7 +227,10 @@ public sealed class OrderProcessController : Controller
         {
             OrderId = order.Id,
             OrderCode = order.OrderCode,
+            CustomerName = order.User?.FullName ?? string.Empty,
             DueDate = order.EndDate,
+            DepositAmount = order.DepositAmount,
+            DefaultDamageFee = _policy.DefaultDamageFee,
             LateDays = lateDays,
             DailyLateFee = dailyLateFee,
             EstimatedLateFee = estimatedLateFee,
@@ -266,7 +269,10 @@ public sealed class OrderProcessController : Controller
             if (order is not null)
             {
                 model.OrderCode = order.OrderCode;
+                model.CustomerName = order.User?.FullName ?? string.Empty;
                 model.DueDate = order.EndDate;
+                model.DepositAmount = order.DepositAmount;
+                model.DefaultDamageFee = _policy.DefaultDamageFee;
                 (model.LateDays, model.DailyLateFee, model.EstimatedLateFee) = _policy.CalculateOverdue(order);
             }
             ModelState.AddModelError(string.Empty, exception.Message);
@@ -346,6 +352,32 @@ public sealed class OrderProcessController : Controller
             TempData["Success"] = "Đã ghi nhận hoàn cọc cho đơn thuê.";
         }
         catch (InvalidOperationException exception) { TempData["Error"] = exception.Message; }
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
+    [HttpPost("{id:int}/hoan-tat"), ValidateAntiForgeryToken]
+    public async Task<IActionResult> CompleteSettlement(int id, CancellationToken cancellationToken)
+    {
+        var order = await _db.RentalOrders.Include(item => item.PaymentTransactions)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (order is null) return NotFound();
+        if (order.Status != OrderStatus.Returned)
+        {
+            TempData["Error"] = "Chỉ hoàn tất quyết toán cho đơn đang ở trạng thái Chờ quyết toán (Returned).";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+
+        var hasPendingSettlement = order.PaymentTransactions.Any(p =>
+            (p.Type == PaymentType.Refund || p.Type == PaymentType.Penalty) && p.Status == PaymentStatus.Pending);
+        if (hasPendingSettlement)
+        {
+            TempData["Error"] = "Đơn vẫn còn giao dịch hoàn cọc hoặc phí phạt chưa xác nhận.";
+            return RedirectToAction(nameof(Details), new { id });
+        }
+
+        order.Status = OrderStatus.Completed;
+        await _db.SaveChangesAsync(cancellationToken);
+        TempData["Success"] = "Đã hoàn tất quyết toán và chuyển đơn sang trạng thái Completed.";
         return RedirectToAction(nameof(Details), new { id });
     }
 

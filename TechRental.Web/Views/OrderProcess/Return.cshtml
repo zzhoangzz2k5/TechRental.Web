@@ -1,8 +1,257 @@
 @model TechRental.Web.Modules.Operations.OrderInspectionViewModel
-@{ ViewData["Title"] = "Nhận trả thiết bị"; Layout = "_AdminLayout"; }
-<div class="admin-page-heading"><div><p class="eyebrow">@Model.OrderCode</p><h1>Nhận trả & kiểm tra</h1><p>Hạn trả: @Model.DueDate.ToString("dd/MM/yyyy"). Nhập số lượng nhận và phí hư hỏng/mất (nếu thiếu và để phí = 0đ, hệ thống tự tính 500,000đ/món thiếu).</p></div></div>
+@{
+    ViewData["Title"] = "Nhận trả thiết bị";
+    Layout = "_AdminLayout";
+    var defaultMissingFee = Model.DefaultDamageFee > 0 ? Model.DefaultDamageFee : 500000m;
+}
+
+<div class="admin-page-heading">
+    <div>
+        <p class="eyebrow">@Model.OrderCode @if (!string.IsNullOrWhiteSpace(Model.CustomerName)) { <span>· @Model.CustomerName</span> }</p>
+        <h1>Nhận trả &amp; kiểm tra thiết bị</h1>
+        <p class="mb-0 text-muted">
+            Hạn trả: <strong>@Model.DueDate.ToString("dd/MM/yyyy")</strong> ·
+            Mức phạt thiếu mặc định: <strong>@defaultMissingFee.ToString("N0")₫/món</strong> (nếu nhận thiếu và để phí = 0₫, hệ thống tự tính theo số món thiếu).
+        </p>
+    </div>
+    <a class="btn btn-outline-dark" asp-action="Details" asp-route-id="@Model.OrderId">← Chi tiết đơn</a>
+</div>
+
 @if (Model.LateDays > 0)
 {
-    <div class="alert alert-danger">Đơn đang trễ hạn <strong>@Model.LateDays ngày</strong>. Hệ thống sẽ tự động tính phí trễ hạn <strong>@Model.EstimatedLateFee.ToString("N0")₫</strong> (@Model.DailyLateFee.ToString("N0")₫/ngày) khi xác nhận nhận trả.</div>
+    <div class="alert alert-danger d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div>
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            Đơn đang trễ hạn <strong>@Model.LateDays ngày</strong>. Hệ thống tự động cộng phí trễ hạn <strong>@Model.EstimatedLateFee.ToString("N0")₫</strong> (@Model.DailyLateFee.ToString("N0")₫/ngày) khi xác nhận nhận trả.
+        </div>
+    </div>
 }
-<form asp-action="Return" asp-route-id="@Model.OrderId" method="post"><input asp-for="OrderId" type="hidden"/><input asp-for="OrderCode" type="hidden"/><input asp-for="DueDate" type="hidden"/><div asp-validation-summary="ModelOnly" class="text-danger"></div><div class="admin-panel table-responsive"><table class="table"><thead><tr><th>Phụ kiện</th><th>Đã giao</th><th>Nhận lại</th><th>Phí hỏng/mất</th><th>Ghi chú</th></tr></thead><tbody>@for(var i=0;i<Model.Checklist.Count;i++){<tr><td>@Model.Checklist[i].AccessoryName<input asp-for="Checklist[i].ChecklistId" type="hidden"/><input asp-for="Checklist[i].AccessoryName" type="hidden"/></td><td>@Model.Checklist[i].ExpectedQuantity<input asp-for="Checklist[i].ExpectedQuantity" type="hidden"/></td><td><input asp-for="Checklist[i].Quantity" class="form-control" min="0" max="@Model.Checklist[i].ExpectedQuantity"/></td><td><input asp-for="Checklist[i].DamageFee" class="form-control" min="0" step="1000"/></td><td><input asp-for="Checklist[i].ConditionNote" class="form-control" maxlength="500"/></td></tr>}</tbody></table></div><button class="btn btn-warning">Ghi nhận trả & tính hoàn cọc</button>@Html.AntiForgeryToken()</form>
+
+<div class="mb-3" id="returnSummaryCards"
+     style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;"
+     data-deposit="@((long)Model.DepositAmount)"
+     data-late-fee="@((long)Model.EstimatedLateFee)"
+     data-default-damage="@((long)defaultMissingFee)">
+    <div class="admin-panel p-3 mb-0">
+        <span class="d-block small text-muted">Tiền cọc đang giữ</span>
+        <strong class="fs-5">@Model.DepositAmount.ToString("N0")₫</strong>
+    </div>
+    <div class="admin-panel p-3 mb-0">
+        <span class="d-block small text-muted">Phí trễ hạn (@Model.LateDays ngày)</span>
+        <strong class="fs-5 @(Model.EstimatedLateFee > 0 ? "text-danger" : "")">@Model.EstimatedLateFee.ToString("N0")₫</strong>
+    </div>
+    <div class="admin-panel p-3 mb-0">
+        <span class="d-block small text-muted">Tổng phí hỏng / mất</span>
+        <strong id="summaryDamageFee" class="fs-5 text-warning-emphasis">0₫</strong>
+    </div>
+    <div class="admin-panel p-3 mb-0">
+        <span id="summaryResultLabel" class="d-block small text-muted">Hoàn cọc dự kiến</span>
+        <strong id="summaryResultValue" class="fs-5 text-success">@Math.Max(0, Model.DepositAmount - Model.EstimatedLateFee).ToString("N0")₫</strong>
+        <small id="summaryExtraHint" class="text-danger d-none d-block mt-1"></small>
+    </div>
+</div>
+
+<form asp-action="Return" asp-route-id="@Model.OrderId" method="post" id="returnInspectionForm">
+    <input asp-for="OrderId" type="hidden" />
+    <input asp-for="OrderCode" type="hidden" />
+    <input asp-for="DueDate" type="hidden" />
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger"></div>
+
+    <div class="admin-panel table-responsive">
+        <table class="table align-middle mb-0">
+            <thead>
+                <tr>
+                    <th style="min-width:200px;">Thiết bị / Phụ kiện</th>
+                    <th class="text-center" style="width:90px;">Đã giao</th>
+                    <th style="width:120px;">Nhận lại</th>
+                    <th style="min-width:230px;">Phí hỏng / mất (₫)</th>
+                    <th style="min-width:240px;">Ghi chú tình trạng</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < Model.Checklist.Count; i++)
+                {
+                    var row = Model.Checklist[i];
+                    <tr class="return-row" data-expected="@row.ExpectedQuantity">
+                        <td>
+                            <strong>@row.AccessoryName</strong>
+                            <div class="small mt-1 return-row-status text-success">Đủ số lượng</div>
+                            <input asp-for="Checklist[i].ChecklistId" type="hidden" />
+                            <input asp-for="Checklist[i].AccessoryName" type="hidden" />
+                        </td>
+                        <td class="text-center">
+                            <span class="badge text-bg-light border fs-6">@row.ExpectedQuantity</span>
+                            <input asp-for="Checklist[i].ExpectedQuantity" type="hidden" />
+                        </td>
+                        <td>
+                            <input asp-for="Checklist[i].Quantity"
+                                   type="number"
+                                   class="form-control return-qty-input"
+                                   min="0"
+                                   max="@row.ExpectedQuantity"
+                                   step="1"
+                                   value="@row.Quantity" />
+                        </td>
+                        <td>
+                            <div class="input-group input-group-sm">
+                                <input name="Checklist[@i].DamageFee"
+                                       id="Checklist_@(i)__DamageFee"
+                                       type="number"
+                                       class="form-control return-fee-input"
+                                       min="0"
+                                       step="1000"
+                                       value="@((long)row.DamageFee)" />
+                                <span class="input-group-text">₫</span>
+                            </div>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 fee-preset" data-val="0">0đ</button>
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 fee-preset" data-val="100000">+100k</button>
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 fee-preset" data-val="200000">+200k</button>
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 fee-preset" data-val="500000">500k</button>
+                            </div>
+                            <div class="small text-muted mt-1 return-fee-effective"></div>
+                        </td>
+                        <td>
+                            <input asp-for="Checklist[i].ConditionNote"
+                                   class="form-control form-control-sm return-note-input"
+                                   maxlength="500"
+                                   placeholder="VD: Trầy nhẹ, thiếu pin, bình thường..." />
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 note-preset" data-note="Bình thường">Bình thường</button>
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 note-preset" data-note="Trầy nhẹ vỏ máy">Trầy nhẹ</button>
+                                <button type="button" class="btn btn-outline-secondary btn-xs py-0 px-2 note-preset" data-note="Thiếu / mất phụ kiện">Mất món</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="admin-panel mt-3">
+        <h2 class="h6 mb-2"><i class="bi bi-journal-check me-1"></i> Quy tắc &amp; điều khoản khấu trừ khi nhận trả</h2>
+        <ul class="small text-muted mb-0 ps-3">
+            <li><strong>Thiếu thiết bị / phụ kiện:</strong> Nếu giảm số lượng <em>Nhận lại</em> và để <em>Phí hỏng/mất = 0₫</em>, hệ thống tự động tính <strong>@defaultMissingFee.ToString("N0")₫ / món thiếu</strong>. Nếu nhân viên nhập tay số tiền cụ thể (&gt; 0₫) thì tính theo mức nhập tay đó.</li>
+            <li><strong>Phí trễ hạn:</strong> Tự động cộng <strong>@Model.DailyLateFee.ToString("N0")₫/ngày</strong> × số ngày quá hạn (tối thiểu 250.000₫/ngày hoặc 1,5× đơn giá thuê/ngày).</li>
+            <li><strong>Thứ tự trừ cọc:</strong> <code>Tổng phí = Phí trễ hạn + Tổng phí hỏng/mất</code>. Nếu <code>Tiền cọc ≥ Tổng phí</code>, hoàn lại phần dư cho khách; nếu <code>Tổng phí &gt; Tiền cọc</code> (hoặc đơn cọc 30% + CCCD không giữ tiền cọc), hệ thống trừ hết cọc và tự tạo phiếu <strong>Thu phí phạt (Penalty)</strong> cho phần còn thiếu.</li>
+            <li><strong>Cập nhật bảo trì:</strong> Thiết bị chính bị trả thiếu hoặc ghi nhận phí hư hỏng (&gt; 0₫) sẽ tự động chuyển sang trạng thái <strong>Bảo trì</strong> để tránh cho thuê tiếp khi chưa kiểm tra kỹ thuật.</li>
+        </ul>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center justify-content-end gap-3 mt-3">
+        <button type="submit" class="btn btn-warning fw-semibold px-4">
+            <i class="bi bi-check2-square me-1"></i> Ghi nhận trả &amp; tính hoàn cọc
+        </button>
+    </div>
+    @Html.AntiForgeryToken()
+</form>
+
+@section Scripts {
+<script>
+(() => {
+    const summary = document.getElementById('returnSummaryCards');
+    if (!summary) return;
+    const deposit = Number(summary.dataset.deposit || 0);
+    const lateFee = Number(summary.dataset.lateFee || 0);
+    const defaultMissingFee = Number(summary.dataset.defaultDamage || 500000);
+    const fmt = n => new Intl.NumberFormat('vi-VN').format(Math.max(0, Math.round(n))) + '₫';
+
+    function recalc() {
+        let totalDamage = 0;
+        document.querySelectorAll('.return-row').forEach(row => {
+            const expected = parseInt(row.dataset.expected || '0', 10);
+            const qtyInput = row.querySelector('.return-qty-input');
+            const feeInput = row.querySelector('.return-fee-input');
+            const statusEl = row.querySelector('.return-row-status');
+            const effEl = row.querySelector('.return-fee-effective');
+
+            let qty = parseInt(qtyInput.value || '0', 10);
+            if (!Number.isFinite(qty) || qty < 0) qty = 0;
+            if (qty > expected) qty = expected;
+
+            let inputFee = parseFloat(feeInput.value || '0');
+            if (!Number.isFinite(inputFee) || inputFee < 0) inputFee = 0;
+
+            const missing = Math.max(0, expected - qty);
+            const lineFee = inputFee > 0 ? inputFee : missing * defaultMissingFee;
+            totalDamage += lineFee;
+
+            if (missing > 0 && inputFee === 0) {
+                statusEl.textContent = `Thiếu ${missing} món · Tự tính ${fmt(lineFee)}`;
+                statusEl.className = 'small mt-1 return-row-status text-danger fw-semibold';
+                effEl.textContent = `Áp dụng mặc định: ${fmt(lineFee)}`;
+            } else if (missing > 0 && inputFee > 0) {
+                statusEl.textContent = `Thiếu ${missing} món · Phí nhập tay ${fmt(lineFee)}`;
+                statusEl.className = 'small mt-1 return-row-status text-danger fw-semibold';
+                effEl.textContent = `Tính phí: ${fmt(lineFee)}`;
+            } else if (inputFee > 0) {
+                statusEl.textContent = `Đủ số lượng · Phí hư hỏng ${fmt(lineFee)}`;
+                statusEl.className = 'small mt-1 return-row-status text-warning-emphasis fw-semibold';
+                effEl.textContent = `Tính phí: ${fmt(lineFee)}`;
+            } else {
+                statusEl.textContent = 'Đủ số lượng · Không phát sinh phí';
+                statusEl.className = 'small mt-1 return-row-status text-success';
+                effEl.textContent = '';
+            }
+        });
+
+        const totalPenalty = lateFee + totalDamage;
+        const refund = Math.max(0, deposit - totalPenalty);
+        const extra = Math.max(0, totalPenalty - deposit);
+
+        document.getElementById('summaryDamageFee').textContent = fmt(totalDamage);
+        const lbl = document.getElementById('summaryResultLabel');
+        const val = document.getElementById('summaryResultValue');
+        const hint = document.getElementById('summaryExtraHint');
+
+        if (extra > 0) {
+            lbl.textContent = 'Phí phạt cần thu thêm';
+            val.textContent = fmt(extra);
+            val.className = 'text-danger';
+            hint.textContent = deposit > 0 ? `Đã khấu trừ hết ${fmt(deposit)} tiền cọc` : 'Đơn giữ lịch 30% + CCCD (không giữ tiền cọc)';
+            hint.classList.remove('d-none');
+        } else {
+            lbl.textContent = 'Hoàn cọc dự kiến';
+            val.textContent = fmt(refund);
+            val.className = 'text-success';
+            if (totalPenalty > 0 && deposit > 0) {
+                hint.textContent = `Đã trừ ${fmt(totalPenalty)} phí từ ${fmt(deposit)} tiền cọc`;
+                hint.classList.remove('d-none');
+            } else {
+                hint.classList.add('d-none');
+            }
+        }
+    }
+
+    document.querySelectorAll('.return-qty-input, .return-fee-input').forEach(el => {
+        el.addEventListener('input', recalc);
+        el.addEventListener('change', recalc);
+    });
+
+    document.querySelectorAll('.fee-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const row = btn.closest('.return-row');
+            const feeInput = row.querySelector('.return-fee-input');
+            const v = Number(btn.dataset.val || 0);
+            if (v === 0 || v === 500000) {
+                feeInput.value = v;
+            } else {
+                feeInput.value = Math.max(0, Number(feeInput.value || 0)) + v;
+            }
+            recalc();
+        });
+    });
+
+    document.querySelectorAll('.note-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const row = btn.closest('.return-row');
+            const noteInput = row.querySelector('.return-note-input');
+            noteInput.value = btn.dataset.note || '';
+            noteInput.focus();
+        });
+    });
+
+    recalc();
+})();
+</script>
+}

@@ -38,7 +38,7 @@ public class DbInitializer
         {
             ("admin@techrental.vn", "Quản trị viên Demo", "Admin", "0901000001", null, null),
             ("staff@techrental.vn", "Nhân viên Vận hành Demo", "Staff", "0901000002", null, null),
-            ("customer@techrental.vn", "Nguyễn Văn Khách", "Customer", "0901234567", "475A Điện Biên Phủ, Phường 25, Bình Thạnh, TP.HCM", "079205012345")
+            ("customer.demo@gmail.com", "Nguyễn Văn Khách", "Customer", "0901234567", "475A Điện Biên Phủ, Phường 25, Bình Thạnh, TP.HCM", "079205012345")
         };
 
         foreach (var (email, fullName, role, phone, address, cccd) in demoAccounts)

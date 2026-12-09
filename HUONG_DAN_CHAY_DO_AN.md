@@ -21,7 +21,7 @@ Dự án đã được cấu hình sẵn cơ chế **tự động chuyển về 
 | :--- | :--- | :--- | :--- |
 | **Admin** | `admin@techrental.vn` | `TechRental123` | Quản trị toàn bộ hệ thống tại `/quan-tri` |
 | **Staff** | `staff@techrental.vn` | `TechRental123` | Xác nhận đơn, giao/nhận thiết bị, trực chat hỗ trợ |
-| **Customer** | `customer@techrental.vn` | `TechRental123` | Đã điền sẵn thông tin KYC & CCCD mẫu để đặt thuê 30% + CCCD |
+| **Customer** | `customer.demo@gmail.com` | `TechRental123` | Đã điền sẵn thông tin KYC & CCCD mẫu để đặt thuê 30% + CCCD |
 
 ### Mã giảm giá thử nghiệm sẵn có
 - `TECH10` (Giảm 10%, tối đa 1.000.000đ, đơn tối thiểu 500.000đ)
