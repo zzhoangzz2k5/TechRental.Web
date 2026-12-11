@@ -46,6 +46,10 @@ public class DbInitializer
             var user = await _userManager.FindByEmailAsync(email);
             if (user is null)
             {
+                var safeCccd = !string.IsNullOrWhiteSpace(cccd)
+                    && await _db.Users.AnyAsync(existing => existing.IdentityCardNumber == cccd)
+                    ? null
+                    : cccd;
                 user = new ApplicationUser
                 {
                     UserName = email,
@@ -54,7 +58,7 @@ public class DbInitializer
                     FullName = fullName,
                     PhoneNumber = phone,
                     Address = address,
-                    IdentityCardNumber = cccd
+                    IdentityCardNumber = safeCccd
                 };
                 var createResult = await _userManager.CreateAsync(user, "TechRental123");
                 if (!createResult.Succeeded)

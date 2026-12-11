@@ -135,17 +135,16 @@ static string ResolveSqlConnectionString(IConfiguration configuration)
         var port = parts.Length > 1 && int.TryParse(parts[1], out var parsedPort) ? parsedPort : 1433;
         using (var tcp = new System.Net.Sockets.TcpClient())
         {
-            if (!tcp.ConnectAsync(hostPart, port).Wait(TimeSpan.FromMilliseconds(1500)))
+            if (!tcp.ConnectAsync(hostPart, port).Wait(TimeSpan.FromMilliseconds(5000)))
             {
-                Console.WriteLine($"[TechRental DB] Primary SQL '{dataSource}' timed out after 1.5s -> switching to LocalFallbackConnection ((localdb)\\MSSQLLocalDB).");
+                Console.WriteLine($"[TechRental DB] Primary SQL '{dataSource}' timed out after 5s -> switching to LocalFallbackConnection ((localdb)\\MSSQLLocalDB).");
                 return fallback;
             }
         }
 
         var probeBuilder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(primary)
         {
-            InitialCatalog = "master",
-            ConnectTimeout = 2,
+            ConnectTimeout = 8,
             Pooling = false
         };
         using var conn = new Microsoft.Data.SqlClient.SqlConnection(probeBuilder.ConnectionString);
