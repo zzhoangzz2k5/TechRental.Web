@@ -4,6 +4,6 @@ namespace TechRental.Web.Modules.Auth;
 
 public sealed class ForgotPasswordViewModel
 {
-    [Required, EmailAddress, Display(Name = "Email tài khoản")]
+    [Required(ErrorMessage = "Vui lòng nhập email tài khoản."), EmailAddress(ErrorMessage = "Email không đúng định dạng."), Display(Name = "Email tài khoản")]
     public string Email { get; set; } = string.Empty;
 }

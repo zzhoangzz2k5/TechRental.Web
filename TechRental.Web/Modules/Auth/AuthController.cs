@@ -152,9 +152,22 @@ public sealed class AuthController : Controller
         {
             var code = await _userManager.GeneratePasswordResetTokenAsync(user);
             var link = Url.Action(nameof(ResetPassword), "Auth", new { email = user.Email, code }, Request.Scheme);
-            if (!string.IsNullOrWhiteSpace(link)) await _emailNotifyService.SendPasswordResetAsync(user, link, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(link))
+            {
+                var sent = await _emailNotifyService.SendPasswordResetAsync(user, link, cancellationToken);
+                if (sent)
+                {
+                    TempData["ResetSuccess"] = $"Đã gửi hướng dẫn đặt lại mật khẩu tới {user.Email}. Vui lòng kiểm tra hộp thư (kể cả mục Spam).";
+                }
+                else
+                {
+                    TempData["ResetRequested"] = "Hệ thống chưa cấu hình máy chủ gửi email (SMTP). Bạn có thể sử dụng liên kết đặt lại mật khẩu trực tiếp bên dưới:";
+                    TempData["ResetFallbackLink"] = link;
+                }
+                return RedirectToAction(nameof(ForgotPassword));
+            }
         }
-        TempData["ResetRequested"] = "Nếu email đã đăng ký và xác minh, hướng dẫn đặt lại mật khẩu sẽ được gửi đến hộp thư.";
+        TempData["ResetRequested"] = "Nếu email đã đăng ký, hướng dẫn đặt lại mật khẩu sẽ được gửi đến hộp thư.";
         return RedirectToAction(nameof(ForgotPassword));
     }
 
