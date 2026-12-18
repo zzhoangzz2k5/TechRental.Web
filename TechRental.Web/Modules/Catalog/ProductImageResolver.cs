@@ -12,7 +12,24 @@ public static class ProductImageResolver
         ["AIR3"] = "/images/dji-air-3.jpg",
         ["M3 Pro"] = "/images/macbook-pro-14-m3-pro.jpg",
         ["RS3"] = "/images/dji-rs-3.jpg",
-        ["EB-FH52"] = "/images/epson-eb-fh52.jpg"
+        ["EB-FH52"] = "/images/epson-eb-fh52.jpg",
+        ["IPhone 18 Pro Max"] = "/images/iphone18pro-1280x720.png",
+        ["ILME-FX3"] = "/images/sony-fx3.jpg",
+        ["X-T5"] = "/images/fujifilm-x-t5.jpg",
+        ["Z6II"] = "/images/nikon-z6-ii.jpg",
+        ["SEL70200GM2"] = "/images/sony-fe-70-200mm-gm-ii.jpg",
+        ["RF50F12L"] = "/images/canon-rf-50mm-f12l.jpg",
+        ["MAVIC3PROCINE"] = "/images/dji-mavic-3-pro-cine.jpg",
+        ["MINI4PRO"] = "/images/dji-mini-4-pro.jpg",
+        ["MBP16-M3MAX"] = "/images/macbook-pro-16-m3-max.jpg",
+        ["GU605"] = "/images/asus-rog-zephyrus-g16.jpg",
+        ["RS4PRO"] = "/images/dji-rs-4-pro.jpg",
+        ["HORIZON-PRO-4K"] = "/images/xgimi-horizon-pro-4k.jpg",
+        ["SM-S938B"] = "/images/samsung-galaxy-s25-ultra.jpg",
+        ["WH1000XM5"] = "/images/sony-wh-1000xm5.jpg",
+        ["WIRELESS-PRO"] = "/images/rode-wireless-pro.png",
+        ["CHDHX-131"] = "/images/gopro-hero13-black.png",
+        ["IPADPRO-M4-13"] = "/images/ipad-pro-13-m4.png"
     };
 
     public static readonly IReadOnlyDictionary<string, string> LegacyBrokenPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
